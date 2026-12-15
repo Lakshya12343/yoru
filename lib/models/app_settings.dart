@@ -365,6 +365,7 @@ class PlayerSettings {
     this.subtitleOutlineSize = 2.5,
     this.subtitleBackgroundOpacity = 0.0,
     this.subtitlePosition = 96,
+    this.subtitleDelaySeconds = 0.0,
     this.overrideAssStyles = false,
     this.buttonSlots = const <String, String>{
       'lock': 'top',
@@ -400,6 +401,7 @@ class PlayerSettings {
   final double subtitleOutlineSize;
   final double subtitleBackgroundOpacity;
   final int subtitlePosition;
+  final double subtitleDelaySeconds;
   final bool overrideAssStyles;
   final Map<String, String> buttonSlots;
 
@@ -432,6 +434,7 @@ class PlayerSettings {
     double? subtitleOutlineSize,
     double? subtitleBackgroundOpacity,
     int? subtitlePosition,
+    double? subtitleDelaySeconds,
     bool? overrideAssStyles,
     Map<String, String>? buttonSlots,
   }) {
@@ -486,6 +489,8 @@ class PlayerSettings {
         50,
         100,
       ),
+      subtitleDelaySeconds: (subtitleDelaySeconds ?? this.subtitleDelaySeconds)
+          .clamp(-10.0, 10.0),
       overrideAssStyles: overrideAssStyles ?? this.overrideAssStyles,
       buttonSlots: buttonSlots ?? this.buttonSlots,
     );
@@ -515,6 +520,7 @@ class PlayerSettings {
     'subtitleOutlineSize': subtitleOutlineSize,
     'subtitleBackgroundOpacity': subtitleBackgroundOpacity,
     'subtitlePosition': subtitlePosition,
+    'subtitleDelaySeconds': subtitleDelaySeconds,
     'overrideAssStyles': overrideAssStyles,
     'buttonSlots': buttonSlots,
   };
@@ -590,6 +596,10 @@ class PlayerSettings {
       subtitlePosition:
           ((json['subtitlePosition'] as num?)?.toInt() ?? d.subtitlePosition)
               .clamp(50, 100),
+      subtitleDelaySeconds:
+          ((json['subtitleDelaySeconds'] as num?)?.toDouble() ??
+                  d.subtitleDelaySeconds)
+              .clamp(-10.0, 10.0),
       overrideAssStyles:
           json['overrideAssStyles'] as bool? ?? d.overrideAssStyles,
       buttonSlots: slots,

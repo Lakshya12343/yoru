@@ -313,6 +313,81 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       _SettingEntry(
+        'Skip intro length',
+        'Player',
+        '${widget.settings.player.skipIntroSeconds} seconds',
+        SizedBox(
+          width: 120,
+          child: Slider(
+            min: 30,
+            max: 150,
+            divisions: 12,
+            value: widget.settings.player.skipIntroSeconds.toDouble(),
+            onChanged: (double value) => widget.settings.updatePlayer(
+              (PlayerSettings p) => p.copyWith(skipIntroSeconds: value.round()),
+            ),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Autoplay next episode',
+        'Player',
+        'Play the next video in the same folder',
+        Switch.adaptive(
+          value: widget.settings.player.autoplayNext,
+          onChanged: (bool value) => widget.settings.updatePlayer(
+            (PlayerSettings p) => p.copyWith(autoplayNext: value),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Autoplay countdown',
+        'Player',
+        '${widget.settings.player.autoplayCountdownSeconds} seconds',
+        SizedBox(
+          width: 120,
+          child: Slider(
+            min: 1,
+            max: 15,
+            divisions: 14,
+            value: widget.settings.player.autoplayCountdownSeconds.toDouble(),
+            onChanged: (double value) => widget.settings.updatePlayer(
+              (PlayerSettings p) =>
+                  p.copyWith(autoplayCountdownSeconds: value.round()),
+            ),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Watched threshold',
+        'Player',
+        '${widget.settings.player.watchedThresholdPercent}% watched',
+        SizedBox(
+          width: 120,
+          child: Slider(
+            min: 70,
+            max: 99,
+            divisions: 29,
+            value: widget.settings.player.watchedThresholdPercent.toDouble(),
+            onChanged: (double value) => widget.settings.updatePlayer(
+              (PlayerSettings p) =>
+                  p.copyWith(watchedThresholdPercent: value.round()),
+            ),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Background audio',
+        'Player',
+        'Keep playback running when Yoru is minimized',
+        Switch.adaptive(
+          value: widget.settings.player.backgroundAudio,
+          onChanged: (bool value) => widget.settings.updatePlayer(
+            (PlayerSettings p) => p.copyWith(backgroundAudio: value),
+          ),
+        ),
+      ),
+      _SettingEntry(
         'About Yoru',
         'About',
         'Version, project credits, and licenses',

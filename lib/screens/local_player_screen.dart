@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -11,10 +10,10 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:screen_brightness/screen_brightness.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:volume_controller/volume_controller.dart';
 
 import '../data/recent_videos_store.dart';
+import '../data/playback_continuity.dart';
 import '../data/settings_controller.dart';
 import '../data/yoru_audio_handler.dart';
 import '../models/app_settings.dart';
@@ -33,6 +32,7 @@ class LocalPlayerHome extends StatefulWidget {
 
 class _LocalPlayerHomeState extends State<LocalPlayerHome> {
   final RecentVideosStore _recentStore = RecentVideosStore();
+  final PlaybackContinuityStore _continuity = const PlaybackContinuityStore();
   List<String> _recent = <String>[];
 
   @override
@@ -140,10 +140,15 @@ class _LocalPlayerHomeState extends State<LocalPlayerHome> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              subtitle: Text(
-                                File(path).existsSync()
-                                    ? 'Tap to continue'
-                                    : 'File unavailable — choose it again',
+                              subtitle: FutureBuilder<bool>(
+                                future: _continuity.isWatched(path),
+                                builder: (context, snapshot) => Text(
+                                  !File(path).existsSync()
+                                      ? 'File unavailable — choose it again'
+                                      : snapshot.data == true
+                                      ? 'Watched · tap to replay'
+                                      : 'Tap to continue',
+                                ),
                               ),
                               onTap: File(path).existsSync()
                                   ? () => _openVideo(path)
@@ -188,6 +193,7 @@ class LocalPlayerScreen extends StatefulWidget {
 
 class _LocalPlayerScreenState extends State<LocalPlayerScreen>
     with WidgetsBindingObserver {
+  static const MethodChannel _pipChannel = MethodChannel('com.yoru.app/pip');
   Player get _player => widget.audioHandler.player;
   VideoController get _video => widget.audioHandler.videoController;
   StreamSubscription<Duration>? _positionSubscription;
@@ -202,7 +208,17 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   double _brightness = .5;
   double _volume = .5;
   int _lastSavedSecond = -1;
+  String _currentPath = '';
+  List<String> _episodes = <String>[];
+  EpisodeMarkers _markers = const EpisodeMarkers();
+  bool _showSkipIntro = false;
+  bool _showSkipOutro = false;
+  bool _watched = false;
+  bool _inPip = false;
+  int? _autoplayRemaining;
   Timer? _hideTimer;
+  Timer? _autoplayTimer;
+  final PlaybackContinuityStore _continuity = const PlaybackContinuityStore();
   final Map<String, StreamSubscription<dynamic>> _subscriptions = {};
 
   PlayerSettings get _settings => widget.settings.player;
@@ -210,7 +226,14 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   @override
   void initState() {
     super.initState();
+    _currentPath = widget.path;
     WidgetsBinding.instance.addObserver(this);
+    _pipChannel.setMethodCallHandler((MethodCall call) async {
+      if (call.method == 'pipChanged' && mounted) {
+        setState(() => _inPip = call.arguments == true);
+        if (_inPip) _controlsVisible = false;
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _setImmersiveMode();
     });
@@ -241,31 +264,76 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) _setImmersiveMode();
+    if (state == AppLifecycleState.paused &&
+        !_settings.backgroundAudio &&
+        !_inPip) {
+      widget.audioHandler.pause();
+    }
   }
 
   Future<void> _initializePlayback() async {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final int resumeAt = prefs.getInt(_progressKey) ?? 0;
+    _episodes = await findSiblingEpisodes(_currentPath);
+    _markers = await _continuity.loadMarkers(_currentPath);
+    _watched = await _continuity.isWatched(_currentPath);
+    final Duration resumeAt = await _continuity.loadPosition(_currentPath);
     await widget.audioHandler.openFile(
-      widget.path,
-      startAt: Duration(milliseconds: resumeAt),
+      _currentPath,
+      startAt: resumeAt,
       useHardwareDecoding: _settings.hardwareDecoding,
     );
-    _positionSubscription = _player.stream.position.listen((Duration position) {
-      _savePosition(position);
+    await _applySubtitleSettings();
+    await _pipChannel.invokeMethod<bool>('setEnabled', <String, Object>{
+      'enabled': true,
     });
+    _positionSubscription = _player.stream.position.listen(_handlePosition);
     _subscriptions['playing'] = _player.stream.completed.listen((bool done) {
-      if (done) _savePosition(Duration.zero);
+      if (done) {
+        _markWatched();
+        if (_settings.autoplayNext) _startNextEpisode();
+      }
     });
   }
 
-  String get _progressKey {
-    const int mask = 0xFFFFFFFFFFFFFFFF;
-    int hash = 0xCBF29CE484222325;
-    for (final int byte in utf8.encode(widget.path)) {
-      hash = ((hash ^ byte) * 0x100000001B3) & mask;
+  Future<void> _handlePosition(Duration position) async {
+    await _savePosition(position);
+    final Duration duration = _player.state.duration;
+    final bool watched = reachedWatchedThreshold(
+      position: position,
+      duration: duration,
+      thresholdPercent: _settings.watchedThresholdPercent,
+    );
+    if (watched && !_watched) _markWatched();
+    final bool showIntro =
+        introSkipTarget(
+          position: position,
+          markers: _markers,
+          defaultSkipSeconds: _settings.skipIntroSeconds,
+        ) !=
+        null;
+    final bool showOutro =
+        outroSkipTarget(
+          position: position,
+          duration: duration,
+          markers: _markers,
+        ) !=
+        null;
+    if (mounted &&
+        (showIntro != _showSkipIntro || showOutro != _showSkipOutro)) {
+      setState(() {
+        _showSkipIntro = showIntro;
+        _showSkipOutro = showOutro;
+      });
     }
-    return 'yoru_playback_${hash.toRadixString(16)}';
+    if (!_settings.autoplayNext) {
+      _cancelAutoplayCountdown();
+    } else if (_nextEpisodePath != null && duration > Duration.zero) {
+      final int remaining = (duration - position).inSeconds;
+      if (remaining <= _settings.autoplayCountdownSeconds && remaining >= 0) {
+        _beginAutoplayCountdown(remaining);
+      } else if (remaining > _settings.autoplayCountdownSeconds) {
+        _cancelAutoplayCountdown();
+      }
+    }
   }
 
   Future<void> _savePosition(Duration position) async {
@@ -273,23 +341,90 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
     if (second == _lastSavedSecond) return;
     _lastSavedSecond = second;
     final int duration = _player.state.duration.inMilliseconds;
-    if (duration > 0 && position.inMilliseconds > duration * .95) {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_progressKey);
+    if (duration > 0 &&
+        reachedWatchedThreshold(
+          position: position,
+          duration: Duration(milliseconds: duration),
+          thresholdPercent: _settings.watchedThresholdPercent,
+        )) {
+      await _continuity.clearPosition(_currentPath);
       return;
     }
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_progressKey, position.inMilliseconds);
+    await _continuity.savePosition(_currentPath, position);
+  }
+
+  Future<void> _markWatched() async {
+    if (_watched) return;
+    _watched = true;
+    await _continuity.setWatched(_currentPath, true);
+    await _continuity.clearPosition(_currentPath);
+    if (mounted) setState(() {});
+  }
+
+  String? get _nextEpisodePath {
+    final int current = _episodes.indexOf(_currentPath);
+    return current >= 0 && current + 1 < _episodes.length
+        ? _episodes[current + 1]
+        : null;
+  }
+
+  void _beginAutoplayCountdown(int seconds) {
+    if (_autoplayTimer != null) return;
+    _autoplayRemaining = seconds;
+    if (mounted) setState(() {});
+    _autoplayTimer = Timer.periodic(const Duration(seconds: 1), (Timer timer) {
+      if (!_player.state.playing) return;
+      final int remaining = (_autoplayRemaining ?? 0) - 1;
+      if (remaining <= 0) {
+        timer.cancel();
+        _autoplayTimer = null;
+        _autoplayRemaining = null;
+        _startNextEpisode();
+      } else {
+        _autoplayRemaining = remaining;
+        if (mounted) setState(() {});
+      }
+    });
+  }
+
+  void _cancelAutoplayCountdown() {
+    _autoplayTimer?.cancel();
+    _autoplayTimer = null;
+    if (_autoplayRemaining != null && mounted) {
+      setState(() => _autoplayRemaining = null);
+    } else {
+      _autoplayRemaining = null;
+    }
+  }
+
+  Future<void> _startNextEpisode() async {
+    final String? next = _nextEpisodePath;
+    if (next == null) return;
+    _cancelAutoplayCountdown();
+    await _savePosition(_player.state.position);
+    _currentPath = next;
+    _lastSavedSecond = -1;
+    _markers = await _continuity.loadMarkers(next);
+    _watched = await _continuity.isWatched(next);
+    final Duration resumeAt = await _continuity.loadPosition(next);
+    await widget.audioHandler.openFile(next, startAt: resumeAt);
+    await _applySubtitleSettings();
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _autoplayTimer?.cancel();
     _positionSubscription?.cancel();
     for (final StreamSubscription<dynamic> sub in _subscriptions.values) {
       sub.cancel();
     }
     widget.audioHandler.pause();
+    _pipChannel.setMethodCallHandler(null);
+    _pipChannel.invokeMethod<void>('setEnabled', <String, Object>{
+      'enabled': false,
+    });
     WidgetsBinding.instance.removeObserver(this);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -322,6 +457,436 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
           ? max
           : next,
     );
+  }
+
+  Future<void> _applySubtitleSettings() async {
+    final PlatformPlayer? platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    final PlayerSettings s = _settings;
+    String color(int argb) {
+      final Color value = Color(argb);
+      return '${(value.r * 255).round() / 255}/'
+          '${(value.g * 255).round() / 255}/'
+          '${(value.b * 255).round() / 255}/'
+          '${(value.a * 255).round() / 255}';
+    }
+
+    await platform.setProperty('sub-font', s.subtitleFont);
+    await platform.setProperty('sub-font-size', s.subtitleSize.toString());
+    await platform.setProperty('sub-color', color(s.subtitleColorArgb));
+    await platform.setProperty(
+      'sub-outline-color',
+      color(s.subtitleOutlineColorArgb),
+    );
+    await platform.setProperty(
+      'sub-border-size',
+      s.subtitleOutlineSize.toString(),
+    );
+    await platform.setProperty(
+      'sub-back-color',
+      '0/0/0/${s.subtitleBackgroundOpacity}',
+    );
+    await platform.setProperty('sub-pos', s.subtitlePosition.toString());
+    await platform.setProperty('sub-delay', s.subtitleDelaySeconds.toString());
+    await platform.setProperty(
+      'sub-ass-override',
+      s.overrideAssStyles ? 'force' : 'no',
+    );
+  }
+
+  String _trackLabel(dynamic track) {
+    if (track.id == 'auto') return 'Automatic';
+    if (track.id == 'no') return 'Off';
+    final String title = track.title?.toString().trim() ?? '';
+    final String language = track.language?.toString().trim() ?? '';
+    final String codec = track.codec?.toString().trim() ?? '';
+    final List<String> details = <String>[
+      if (title.isNotEmpty) title,
+      if (language.isNotEmpty && language != title) language,
+      if (codec.isNotEmpty) codec,
+    ];
+    return details.isEmpty ? 'Track ${track.id}' : details.join(' · ');
+  }
+
+  Future<void> _showAudioTracks() async {
+    final List<AudioTrack> tracks = _player.state.tracks.audio;
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (BuildContext context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: <Widget>[
+            const ListTile(title: Text('Audio track')),
+            for (final AudioTrack track in tracks)
+              ListTile(
+                title: Text(_trackLabel(track)),
+                trailing: track == _player.state.track.audio
+                    ? const Icon(Icons.check)
+                    : null,
+                onTap: () async {
+                  await _player.setAudioTrack(track);
+                  if (context.mounted) Navigator.pop(context);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSubtitleTracks() async {
+    final List<SubtitleTrack> tracks = _player.state.tracks.subtitle;
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (BuildContext context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: <Widget>[
+            ListTile(
+              title: const Text('Subtitle track'),
+              trailing: IconButton(
+                tooltip: 'Subtitle appearance and delay',
+                icon: const Icon(Icons.tune),
+                onPressed: () {
+                  Navigator.pop(context);
+                  _showSubtitleStyle();
+                },
+              ),
+            ),
+            for (final SubtitleTrack track in tracks)
+              ListTile(
+                title: Text(track.id == 'no' ? 'Off' : _trackLabel(track)),
+                trailing: track == _player.state.track.subtitle
+                    ? const Icon(Icons.check)
+                    : null,
+                onTap: () async {
+                  await _player.setSubtitleTrack(track);
+                  if (context.mounted) Navigator.pop(context);
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.subtitles_outlined),
+              title: const Text('Load SRT or ASS file'),
+              onTap: () async {
+                Navigator.pop(context);
+                final List<PlatformFile> result = await FilePicker.pickFiles(
+                  type: FileType.custom,
+                  allowedExtensions: const <String>['srt', 'ass'],
+                );
+                final String? path = result.isEmpty ? null : result.single.path;
+                if (path != null) {
+                  try {
+                    await _player.setSubtitleTrack(
+                      SubtitleTrack.uri(Uri.file(path).toString()),
+                    );
+                    await _applySubtitleSettings();
+                  } catch (error) {
+                    _showError('Could not load subtitle: $error');
+                  }
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSubtitleStyle() async {
+    final List<int> colors = <int>[
+      0xFFFFFFFF,
+      0xFFFFE082,
+      0xFF80D8FF,
+      0xFFFF8A80,
+      0xFFB9F6CA,
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext context) => StatefulBuilder(
+        builder: (BuildContext context, StateSetter updateDialog) =>
+            AlertDialog(
+              title: const Text('Subtitle appearance'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    DropdownButtonFormField<String>(
+                      initialValue:
+                          <String>[
+                            'sans-serif',
+                            'serif',
+                            'monospace',
+                          ].contains(_settings.subtitleFont)
+                          ? _settings.subtitleFont
+                          : 'sans-serif',
+                      decoration: const InputDecoration(labelText: 'Font'),
+                      items: const <DropdownMenuItem<String>>[
+                        DropdownMenuItem(
+                          value: 'sans-serif',
+                          child: Text('Sans serif'),
+                        ),
+                        DropdownMenuItem(value: 'serif', child: Text('Serif')),
+                        DropdownMenuItem(
+                          value: 'monospace',
+                          child: Text('Monospace'),
+                        ),
+                      ],
+                      onChanged: (String? value) => _changeSubtitleSettings(
+                        updateDialog,
+                        (PlayerSettings p) => p.copyWith(subtitleFont: value),
+                      ),
+                    ),
+                    _subtitleSlider(
+                      context,
+                      'Size',
+                      _settings.subtitleSize,
+                      18,
+                      80,
+                      (double value) => _changeSubtitleSettings(
+                        updateDialog,
+                        (PlayerSettings p) => p.copyWith(subtitleSize: value),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Wrap(
+                        spacing: 8,
+                        children: colors
+                            .map(
+                              (int color) => InkWell(
+                                onTap: () => _changeSubtitleSettings(
+                                  updateDialog,
+                                  (PlayerSettings p) =>
+                                      p.copyWith(subtitleColorArgb: color),
+                                ),
+                                child: CircleAvatar(
+                                  radius: 14,
+                                  backgroundColor: Color(color),
+                                  child: _settings.subtitleColorArgb == color
+                                      ? const Icon(
+                                          Icons.check,
+                                          size: 16,
+                                          color: Colors.black,
+                                        )
+                                      : null,
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ),
+                    _subtitleSlider(
+                      context,
+                      'Outline',
+                      _settings.subtitleOutlineSize,
+                      0,
+                      6,
+                      (double value) => _changeSubtitleSettings(
+                        updateDialog,
+                        (PlayerSettings p) =>
+                            p.copyWith(subtitleOutlineSize: value),
+                      ),
+                    ),
+                    _subtitleSlider(
+                      context,
+                      'Background opacity',
+                      _settings.subtitleBackgroundOpacity,
+                      0,
+                      1,
+                      (double value) => _changeSubtitleSettings(
+                        updateDialog,
+                        (PlayerSettings p) =>
+                            p.copyWith(subtitleBackgroundOpacity: value),
+                      ),
+                    ),
+                    _subtitleSlider(
+                      context,
+                      'Vertical position',
+                      _settings.subtitlePosition.toDouble(),
+                      50,
+                      100,
+                      (double value) => _changeSubtitleSettings(
+                        updateDialog,
+                        (PlayerSettings p) =>
+                            p.copyWith(subtitlePosition: value.round()),
+                      ),
+                    ),
+                    _subtitleSlider(
+                      context,
+                      'Delay (seconds)',
+                      _settings.subtitleDelaySeconds,
+                      -10,
+                      10,
+                      (double value) => _changeSubtitleSettings(
+                        updateDialog,
+                        (PlayerSettings p) =>
+                            p.copyWith(subtitleDelaySeconds: value),
+                      ),
+                    ),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Override ASS styling'),
+                      value: _settings.overrideAssStyles,
+                      onChanged: (bool value) => _changeSubtitleSettings(
+                        updateDialog,
+                        (PlayerSettings p) =>
+                            p.copyWith(overrideAssStyles: value),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Done'),
+                ),
+              ],
+            ),
+      ),
+    );
+  }
+
+  Widget _subtitleSlider(
+    BuildContext context,
+    String label,
+    double value,
+    double min,
+    double max,
+    ValueChanged<double> onChanged,
+  ) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Widget>[
+      Text('$label: ${value.toStringAsFixed(1)}'),
+      Slider(
+        min: min,
+        max: max,
+        value: value.clamp(min, max).toDouble(),
+        onChanged: onChanged,
+      ),
+    ],
+  );
+
+  Future<void> _changeSubtitleSettings(
+    StateSetter updateDialog,
+    PlayerSettings Function(PlayerSettings) change,
+  ) async {
+    await widget.settings.updatePlayer(change);
+    await _applySubtitleSettings();
+    if (mounted) updateDialog(() {});
+  }
+
+  void _showError(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _skipIntro() async {
+    final Duration? target = introSkipTarget(
+      position: _player.state.position,
+      markers: _markers,
+      defaultSkipSeconds: _settings.skipIntroSeconds,
+    );
+    if (target != null) await _player.seek(target);
+  }
+
+  Future<void> _skipOutro() async {
+    final Duration? target = outroSkipTarget(
+      position: _player.state.position,
+      duration: _player.state.duration,
+      markers: _markers,
+    );
+    if (target != null) await _player.seek(target);
+  }
+
+  Future<void> _editMarkers() async {
+    Duration introStart = _markers.introStart;
+    Duration introEnd = _markers.introEnd;
+    Duration outroStart = _markers.outroStart;
+    Duration outroEnd = _markers.outroEnd;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext context) => StatefulBuilder(
+        builder: (BuildContext context, StateSetter update) => AlertDialog(
+          title: Text(
+            'Skip markers · ${File(_currentPath).parent.uri.pathSegments.where((s) => s.isNotEmpty).last}',
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              _markerRow(
+                'Intro start',
+                introStart,
+                () => update(() => introStart = _player.state.position),
+              ),
+              _markerRow(
+                'Intro end',
+                introEnd,
+                () => update(() => introEnd = _player.state.position),
+              ),
+              _markerRow(
+                'Outro start',
+                outroStart,
+                () => update(() => outroStart = _player.state.position),
+              ),
+              _markerRow(
+                'Outro end',
+                outroEnd,
+                () => update(() => outroEnd = _player.state.position),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final EpisodeMarkers markers = EpisodeMarkers(
+                  introStart: introStart,
+                  introEnd: introEnd,
+                  outroStart: outroStart,
+                  outroEnd: outroEnd,
+                );
+                await _continuity.saveMarkers(_currentPath, markers);
+                if (mounted) setState(() => _markers = markers);
+                if (context.mounted) Navigator.pop(context);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _markerRow(String title, Duration value, VoidCallback set) => Row(
+    children: <Widget>[
+      Expanded(child: Text('$title · ${_time(value)}')),
+      IconButton(
+        tooltip: 'Set $title to current time',
+        onPressed: set,
+        icon: const Icon(Icons.flag_outlined),
+      ),
+    ],
+  );
+
+  Future<void> _enterPip() async {
+    try {
+      final bool entered =
+          await _pipChannel.invokeMethod<bool>('enter') ?? false;
+      if (!entered) {
+        _showError('Picture-in-picture requires Android 8.0 or later.');
+      }
+    } on PlatformException catch (error) {
+      _showError(error.message ?? 'Picture-in-picture is unavailable.');
+    }
   }
 
   Future<void> _capture() async {
@@ -496,7 +1061,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
                     ),
                     Expanded(
                       child: Text(
-                        widget.path.split(Platform.pathSeparator).last,
+                        File(_currentPath).uri.pathSegments.last,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: Colors.white),
@@ -517,6 +1082,47 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
                           2,
                         ])
                           PopupMenuItem<double>(value: v, child: Text('${v}x')),
+                      ],
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: 'Player options',
+                      icon: const Icon(Icons.more_vert, color: Colors.white),
+                      onSelected: (String value) {
+                        switch (value) {
+                          case 'audio':
+                            _showAudioTracks();
+                          case 'subtitles':
+                            _showSubtitleTracks();
+                          case 'pip':
+                            _enterPip();
+                          case 'markers':
+                            _editMarkers();
+                          case 'next':
+                            _startNextEpisode();
+                        }
+                      },
+                      itemBuilder: (_) => <PopupMenuEntry<String>>[
+                        const PopupMenuItem(
+                          value: 'audio',
+                          child: Text('Audio tracks'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'subtitles',
+                          child: Text('Subtitles'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'pip',
+                          child: Text('Picture in picture'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'markers',
+                          child: Text('Edit series skip markers'),
+                        ),
+                        if (_nextEpisodePath != null)
+                          const PopupMenuItem(
+                            value: 'next',
+                            child: Text('Play next episode'),
+                          ),
                       ],
                     ),
                     IconButton(
@@ -644,6 +1250,60 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
               ),
             ),
           ],
+          if (!_inPip && !_locked && _showSkipIntro)
+            Positioned(
+              right: 24,
+              bottom: 88,
+              child: FilledButton.icon(
+                onPressed: _skipIntro,
+                icon: const Icon(Icons.fast_forward),
+                label: const Text('Skip intro'),
+              ),
+            ),
+          if (!_inPip && !_locked && _showSkipOutro)
+            Positioned(
+              right: 24,
+              bottom: 88,
+              child: FilledButton.icon(
+                onPressed: _skipOutro,
+                icon: const Icon(Icons.fast_forward),
+                label: const Text('Skip outro'),
+              ),
+            ),
+          if (!_inPip && _autoplayRemaining != null && _nextEpisodePath != null)
+            Positioned(
+              right: 24,
+              bottom: 150,
+              child: Card(
+                color: Colors.black87,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        'Next episode in $_autoplayRemaining',
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          TextButton(
+                            onPressed: _startNextEpisode,
+                            child: const Text('Play now'),
+                          ),
+                          TextButton(
+                            onPressed: _cancelAutoplayCountdown,
+                            child: const Text('Cancel'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           if (_locked)
             Center(
               child: IconButton.filledTonal(

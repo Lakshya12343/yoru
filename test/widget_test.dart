@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yoru/data/settings_controller.dart';
 import 'package:yoru/data/recent_videos_store.dart';
+import 'package:yoru/data/playback_continuity.dart';
 import 'package:yoru/main.dart';
 import 'package:yoru/models/app_settings.dart';
 import 'package:yoru/widgets/miuix_navigation_bar.dart';
@@ -56,6 +59,152 @@ void main() {
     expect(await store.load(), <String>['/videos/one.mp4', '/videos/two.mkv']);
     await store.remove('/videos/one.mp4');
     expect(await store.load(), <String>['/videos/two.mkv']);
+  });
+
+  test('playback resume position persists for each file', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    const PlaybackContinuityStore store = PlaybackContinuityStore();
+    const String episode = '/series/episode-01.mkv';
+    await store.savePosition(episode, const Duration(seconds: 42));
+    await store.saveMarkers(
+      episode,
+      const EpisodeMarkers(
+        introStart: Duration(seconds: 3),
+        introEnd: Duration(seconds: 88),
+      ),
+    );
+    expect(
+      await store.loadPosition('/series/episode-01.mkv'),
+      const Duration(seconds: 42),
+    );
+    expect(await store.loadPosition('/series/episode-02.mkv'), Duration.zero);
+    expect(
+      (await store.loadMarkers('/series/episode-02.mkv')).introEnd,
+      const Duration(seconds: 88),
+    );
+  });
+
+  test(
+    'subtitle style and delay settings round-trip within supported bounds',
+    () {
+      final PlayerSettings restored = PlayerSettings.fromJson(
+        const PlayerSettings(
+          subtitleFont: 'serif',
+          subtitleSize: 52,
+          subtitleColorArgb: 0xFFFFCC00,
+          subtitleOutlineColorArgb: 0xFF112233,
+          subtitleOutlineSize: 3,
+          subtitleBackgroundOpacity: .4,
+          subtitlePosition: 82,
+          subtitleDelaySeconds: -1.25,
+          overrideAssStyles: true,
+        ).toJson(),
+      );
+      expect(restored.subtitleFont, 'serif');
+      expect(restored.subtitleSize, 52);
+      expect(restored.subtitleColorArgb, 0xFFFFCC00);
+      expect(restored.subtitleOutlineColorArgb, 0xFF112233);
+      expect(restored.subtitleOutlineSize, 3);
+      expect(restored.subtitleBackgroundOpacity, .4);
+      expect(restored.subtitlePosition, 82);
+      expect(restored.subtitleDelaySeconds, -1.25);
+      expect(restored.overrideAssStyles, isTrue);
+      expect(
+        const PlayerSettings()
+            .copyWith(subtitleDelaySeconds: 60)
+            .subtitleDelaySeconds,
+        10,
+      );
+    },
+  );
+
+  test('intro and outro marker windows return correct skip targets', () {
+    const EpisodeMarkers markers = EpisodeMarkers(
+      introStart: Duration(seconds: 4),
+      introEnd: Duration(seconds: 92),
+      outroStart: Duration(minutes: 21),
+      outroEnd: Duration(minutes: 22),
+    );
+    expect(
+      introSkipTarget(
+        position: const Duration(seconds: 30),
+        markers: markers,
+        defaultSkipSeconds: 85,
+      ),
+      const Duration(seconds: 92),
+    );
+    expect(
+      introSkipTarget(
+        position: const Duration(seconds: 100),
+        markers: markers,
+        defaultSkipSeconds: 85,
+      ),
+      isNull,
+    );
+    expect(
+      outroSkipTarget(
+        position: const Duration(minutes: 21, seconds: 30),
+        duration: const Duration(minutes: 23),
+        markers: markers,
+      ),
+      const Duration(minutes: 23),
+    );
+    expect(
+      introSkipTarget(
+        position: const Duration(seconds: 10),
+        markers: const EpisodeMarkers(),
+        defaultSkipSeconds: 85,
+      ),
+      const Duration(seconds: 85),
+    );
+  });
+
+  test('sibling episodes are naturally sorted for autoplay', () async {
+    final Directory directory = await Directory.systemTemp.createTemp(
+      'yoru-episodes-',
+    );
+    try {
+      for (final String name in <String>[
+        'Show Episode 10.mkv',
+        'Show Episode 2.mkv',
+        'Show Episode 1.mkv',
+      ]) {
+        await File('${directory.path}/$name').create();
+      }
+      final List<String> episodes = await findSiblingEpisodes(
+        '${directory.path}/Show Episode 2.mkv',
+      );
+      expect(
+        episodes.map((String path) => File(path).uri.pathSegments.last),
+        <String>[
+          'Show Episode 1.mkv',
+          'Show Episode 2.mkv',
+          'Show Episode 10.mkv',
+        ],
+      );
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  });
+
+  test('watched threshold uses the configured percentage', () {
+    const Duration duration = Duration(minutes: 24);
+    expect(
+      reachedWatchedThreshold(
+        position: const Duration(minutes: 21, seconds: 35),
+        duration: duration,
+        thresholdPercent: 90,
+      ),
+      isFalse,
+    );
+    expect(
+      reachedWatchedThreshold(
+        position: const Duration(minutes: 21, seconds: 36),
+        duration: duration,
+        thresholdPercent: 90,
+      ),
+      isTrue,
+    );
   });
 
   testWidgets('home shows videos saved in recent history', (

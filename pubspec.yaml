@@ -1,7 +1,7 @@
 name: yoru
 description: "Yoru — native Android anime player and tracker built with Flutter."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.0+2
 
 environment:
   sdk: ^3.10.0
@@ -16,6 +16,7 @@ dependencies:
   shared_preferences: ^2.3.4
   url_launcher: ^6.3.1
   media_kit: ^1.2.6
+  audio_service: ^0.18.19
   media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.7
   file_picker: ^13.6.3

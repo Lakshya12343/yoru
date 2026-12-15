@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -13,14 +14,69 @@ import 'package:screen_brightness/screen_brightness.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:volume_controller/volume_controller.dart';
 
+import '../data/recent_videos_store.dart';
 import '../data/settings_controller.dart';
+import '../data/yoru_audio_handler.dart';
 import '../models/app_settings.dart';
 import '../models/yoru_theme_tokens.dart';
+import '../widgets/miuix_components.dart';
 import '../widgets/miuix_top_app_bar.dart';
 
-class LocalPlayerHome extends StatelessWidget {
-  const LocalPlayerHome({super.key, required this.settings});
+class LocalPlayerHome extends StatefulWidget {
+  const LocalPlayerHome({super.key, required this.settings, this.audioHandler});
   final SettingsController settings;
+  final YoruAudioHandler? audioHandler;
+
+  @override
+  State<LocalPlayerHome> createState() => _LocalPlayerHomeState();
+}
+
+class _LocalPlayerHomeState extends State<LocalPlayerHome> {
+  final RecentVideosStore _recentStore = RecentVideosStore();
+  List<String> _recent = <String>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRecent();
+  }
+
+  Future<void> _loadRecent() async {
+    final List<String> paths = await _recentStore.load();
+    if (mounted) setState(() => _recent = paths);
+  }
+
+  Future<void> _chooseVideo() async {
+    if (widget.audioHandler == null) return;
+    final List<PlatformFile> result = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const <String>['mp4', 'mkv'],
+    );
+    final String? path = result.isEmpty ? null : result.single.path;
+    if (path != null) await _openVideo(path);
+  }
+
+  Future<void> _openVideo(String path) async {
+    await _recentStore.add(path);
+    if (!mounted) return;
+    setState(() {
+      _recent.remove(path);
+      _recent.insert(0, path);
+    });
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => LocalPlayerScreen(
+          path: path,
+          settings: widget.settings,
+          audioHandler: widget.audioHandler!,
+        ),
+        fullscreenDialog: true,
+      ),
+    );
+    await _loadRecent();
+  }
+
+  String _displayName(String path) => path.split(Platform.pathSeparator).last;
 
   @override
   Widget build(BuildContext context) => MiuixScaffold(
@@ -28,50 +84,90 @@ class LocalPlayerHome extends StatelessWidget {
     subtitle: 'Your local anime library',
     pinned: false,
     bodyBuilder:
-        (BuildContext context, ScrollController controller, double topInset) =>
-            ListView(
-              controller: controller,
-              padding: EdgeInsets.fromLTRB(20, topInset + 24, 20, 32),
-              children: <Widget>[
-                const SizedBox(height: 100),
-                Icon(
-                  Icons.play_circle_outline,
-                  size: 54,
-                  color: YoruTheme.colorsOf(context).primary,
+        (BuildContext context, ScrollController controller, double topInset) {
+          final TextStyle sectionStyle = YoruTheme.textStylesOf(
+            context,
+          ).headline1;
+          return ListView(
+            controller: controller,
+            padding: EdgeInsets.fromLTRB(20, topInset + 24, 20, 32),
+            children: <Widget>[
+              const SizedBox(height: 48),
+              Icon(
+                Icons.play_circle_outline,
+                size: 54,
+                color: YoruTheme.colorsOf(context).primary,
+              ),
+              const SizedBox(height: 18),
+              Text(
+                _recent.isEmpty
+                    ? 'Your anime, ready when you are.'
+                    : 'Pick up where you left off.',
+                textAlign: TextAlign.center,
+                style: YoruTheme.textStylesOf(context).body1,
+              ),
+              const SizedBox(height: 24),
+              Center(
+                child: FilledButton.icon(
+                  onPressed: widget.audioHandler == null ? null : _chooseVideo,
+                  icon: const Icon(Icons.video_file_outlined),
+                  label: const Text('Choose a video'),
                 ),
-                const SizedBox(height: 18),
-                Text(
-                  'Your anime, ready when you are.',
-                  textAlign: TextAlign.center,
-                  style: YoruTheme.textStylesOf(context).body1,
+              ),
+              if (_recent.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 30),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text('Recent videos', style: sectionStyle),
                 ),
-                const SizedBox(height: 24),
-                Center(
-                  child: FilledButton.icon(
-                    onPressed: () async {
-                      final List<PlatformFile> result =
-                          await FilePicker.pickFiles(
-                            type: FileType.custom,
-                            allowedExtensions: const <String>['mp4', 'mkv'],
-                          );
-                      final String? path = result.isEmpty
-                          ? null
-                          : result.single.path;
-                      if (path == null || !context.mounted) return;
-                      await Navigator.of(context).push<void>(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              LocalPlayerScreen(path: path, settings: settings),
-                          fullscreenDialog: true,
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.video_file_outlined),
-                    label: const Text('Choose a video'),
+                const SizedBox(height: 8),
+                for (final String path in _recent)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: MiuixCard(
+                      margin: EdgeInsets.zero,
+                      insideMargin: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: ListTile(
+                              leading: const Icon(Icons.play_circle_outline),
+                              title: Text(
+                                _displayName(path),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Text(
+                                File(path).existsSync()
+                                    ? 'Tap to continue'
+                                    : 'File unavailable — choose it again',
+                              ),
+                              onTap: File(path).existsSync()
+                                  ? () => _openVideo(path)
+                                  : null,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Remove from recent videos',
+                            onPressed: () async {
+                              await _recentStore.remove(path);
+                              if (mounted) {
+                                setState(() => _recent.remove(path));
+                              }
+                            },
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
               ],
-            ),
+            ],
+          );
+        },
   );
 }
 
@@ -80,17 +176,20 @@ class LocalPlayerScreen extends StatefulWidget {
     super.key,
     required this.path,
     required this.settings,
+    required this.audioHandler,
   });
   final String path;
   final SettingsController settings;
+  final YoruAudioHandler audioHandler;
 
   @override
   State<LocalPlayerScreen> createState() => _LocalPlayerScreenState();
 }
 
-class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
-  late final Player _player;
-  late final VideoController _video;
+class _LocalPlayerScreenState extends State<LocalPlayerScreen>
+    with WidgetsBindingObserver {
+  Player get _player => widget.audioHandler.player;
+  VideoController get _video => widget.audioHandler.videoController;
   StreamSubscription<Duration>? _positionSubscription;
   bool _controlsVisible = true;
   bool _locked = false;
@@ -99,7 +198,6 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
   double _zoom = 1;
   double _scaleStart = 1;
   double _dragStartX = 0;
-  Duration _scrubStart = Duration.zero;
   Duration _previewPosition = Duration.zero;
   double _brightness = .5;
   double _volume = .5;
@@ -112,9 +210,10 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
   @override
   void initState() {
     super.initState();
-    _player = Player(configuration: const PlayerConfiguration(title: 'Yoru'));
-    _video = VideoController(_player);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _setImmersiveMode();
+    });
     ScreenBrightness.instance.application
         .then((v) => _brightness = v)
         .catchError((_) => _brightness = .5);
@@ -127,20 +226,31 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
     _resetHideTimer();
   }
 
+  Future<void> _setImmersiveMode() async {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.black,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarContrastEnforced: false,
+      ),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _setImmersiveMode();
+  }
+
   Future<void> _initializePlayback() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final int resumeAt = prefs.getInt(_progressKey) ?? 0;
-    final PlatformPlayer? platform = _player.platform;
-    if (platform is NativePlayer) {
-      await platform.setProperty(
-        'hwdec',
-        _settings.hardwareDecoding ? 'auto-safe' : 'no',
-      );
-    }
-    await _player.open(Media(widget.path));
-    if (resumeAt > 0 && mounted) {
-      await _player.seek(Duration(milliseconds: resumeAt));
-    }
+    await widget.audioHandler.openFile(
+      widget.path,
+      startAt: Duration(milliseconds: resumeAt),
+      useHardwareDecoding: _settings.hardwareDecoding,
+    );
     _positionSubscription = _player.stream.position.listen((Duration position) {
       _savePosition(position);
     });
@@ -149,7 +259,14 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
     });
   }
 
-  String get _progressKey => 'yoru_playback_${widget.path.hashCode}';
+  String get _progressKey {
+    const int mask = 0xFFFFFFFFFFFFFFFF;
+    int hash = 0xCBF29CE484222325;
+    for (final int byte in utf8.encode(widget.path)) {
+      hash = ((hash ^ byte) * 0x100000001B3) & mask;
+    }
+    return 'yoru_playback_${hash.toRadixString(16)}';
+  }
 
   Future<void> _savePosition(Duration position) async {
     final int second = position.inSeconds;
@@ -172,7 +289,8 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
     for (final StreamSubscription<dynamic> sub in _subscriptions.values) {
       sub.cancel();
     }
-    _player.dispose();
+    widget.audioHandler.pause();
+    WidgetsBinding.instance.removeObserver(this);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
@@ -235,8 +353,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
   void _onGestureStart(ScaleStartDetails d) {
     if (_locked) return;
     _dragStartX = d.focalPoint.dx;
-    _scrubStart = _player.state.position;
-    _previewPosition = _scrubStart;
+    _previewPosition = _player.state.position;
     _scrubbing = false;
     _scaleStart = _zoom;
   }
@@ -299,257 +416,256 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final Size size = MediaQuery.sizeOf(context);
-    final double w = size.width;
     return Scaffold(
       backgroundColor: Colors.black,
-      body: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _toggleControls,
-        onDoubleTapDown: (d) => _dragStartX = d.localPosition.dx,
-        onDoubleTap: () {
-          if (_locked || !_settings.doubleTapSeekEnabled) return;
-          _seekBy(
-            _dragStartX < w / 2
-                ? -_settings.seekLengthSeconds
-                : _settings.seekLengthSeconds,
-          );
-        },
-        onLongPressStart: (_) async {
-          if (_settings.holdSpeedEnabled && !_locked) {
-            _fast = true;
-            await _player.setRate(_settings.holdSpeed);
-            if (mounted) setState(() {});
-          }
-        },
-        onLongPressEnd: (_) async {
-          if (_fast) {
-            _fast = false;
-            await _player.setRate(1);
-            if (mounted) setState(() {});
-          }
-        },
-        onScaleStart: _onGestureStart,
-        onScaleUpdate: (d) => _onGestureUpdate(d, size),
-        onScaleEnd: _onGestureEnd,
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            Center(
-              child: Transform.scale(
-                scale: _zoom,
-                child: Video(controller: _video, fit: _fit),
+      body: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          Center(
+            child: Transform.scale(
+              scale: _zoom,
+              child: Video(
+                controller: _video,
+                fit: _fit,
+                controls: NoVideoControls,
               ),
             ),
-            StreamBuilder<String>(
-              stream: _player.stream.error,
-              builder: (BuildContext context, AsyncSnapshot<String> snapshot) {
-                if (!snapshot.hasData || snapshot.data!.isEmpty) {
-                  return const SizedBox.shrink();
-                }
-                return Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      'Unable to play this file.\n${snapshot.data}',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white),
-                    ),
-                  ),
+          ),
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _toggleControls,
+              onDoubleTapDown: (d) => _dragStartX = d.localPosition.dx,
+              onDoubleTap: () {
+                if (_locked || !_settings.doubleTapSeekEnabled) return;
+                _seekBy(
+                  _dragStartX < size.width / 2
+                      ? -_settings.seekLengthSeconds
+                      : _settings.seekLengthSeconds,
                 );
               },
+              onLongPressStart: (_) async {
+                if (_settings.holdSpeedEnabled && !_locked) {
+                  _fast = true;
+                  await _player.setRate(_settings.holdSpeed);
+                  if (mounted) setState(() {});
+                }
+              },
+              onLongPressEnd: (_) async {
+                if (_fast) {
+                  _fast = false;
+                  await _player.setRate(1);
+                  if (mounted) setState(() {});
+                }
+              },
+              onScaleStart: _onGestureStart,
+              onScaleUpdate: (d) => _onGestureUpdate(d, size),
+              onScaleEnd: _onGestureEnd,
+              child: const SizedBox.expand(),
             ),
-            if (_controlsVisible && !_locked) ...<Widget>[
-              _gradient(Alignment.topCenter, Alignment.bottomCenter),
-              _gradient(Alignment.bottomCenter, Alignment.topCenter),
-              SafeArea(
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: Row(
-                    children: <Widget>[
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.arrow_back, color: Colors.white),
-                      ),
-                      Expanded(
-                        child: Text(
-                          widget.path.split(Platform.pathSeparator).last,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                      ),
-                      PopupMenuButton<double>(
-                        tooltip: 'Playback speed',
-                        icon: const Icon(Icons.speed, color: Colors.white),
-                        onSelected: _player.setRate,
-                        itemBuilder: (_) => <PopupMenuEntry<double>>[
-                          for (final double v in <double>[
-                            .5,
-                            .75,
-                            1,
-                            1.25,
-                            1.5,
-                            1.75,
-                            2,
-                          ])
-                            PopupMenuItem<double>(
-                              value: v,
-                              child: Text('${v}x'),
-                            ),
-                        ],
-                      ),
-                      IconButton(
-                        tooltip: 'Fit mode',
-                        onPressed: _changeFit,
-                        icon: Icon(
-                          _settings.fitMode == 'contain'
-                              ? Icons.fit_screen
-                              : _settings.fitMode == 'cover'
-                              ? Icons.crop
-                              : Icons.aspect_ratio,
-                          color: Colors.white,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Lock screen',
-                        onPressed: () => setState(() => _locked = true),
-                        icon: const Icon(
-                          Icons.lock_outline,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
+          ),
+          StreamBuilder<String>(
+            stream: _player.stream.error,
+            builder: (BuildContext context, AsyncSnapshot<String> snapshot) {
+              if (!snapshot.hasData || snapshot.data!.isEmpty) {
+                return const SizedBox.shrink();
+              }
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    'Unable to play this file.\n${snapshot.data}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white),
                   ),
                 ),
-              ),
-              Center(
+              );
+            },
+          ),
+          if (_controlsVisible && !_locked) ...<Widget>[
+            _gradient(Alignment.topCenter, Alignment.bottomCenter),
+            _gradient(Alignment.bottomCenter, Alignment.topCenter),
+            SafeArea(
+              child: Align(
+                alignment: Alignment.topLeft,
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
                   children: <Widget>[
                     IconButton(
-                      iconSize: 42,
-                      color: Colors.white,
-                      onPressed: () => _seekBy(-_settings.seekLengthSeconds),
-                      icon: const Icon(Icons.replay_10),
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.arrow_back, color: Colors.white),
+                    ),
+                    Expanded(
+                      child: Text(
+                        widget.path.split(Platform.pathSeparator).last,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                    PopupMenuButton<double>(
+                      tooltip: 'Playback speed',
+                      icon: const Icon(Icons.speed, color: Colors.white),
+                      onSelected: _player.setRate,
+                      itemBuilder: (_) => <PopupMenuEntry<double>>[
+                        for (final double v in <double>[
+                          .5,
+                          .75,
+                          1,
+                          1.25,
+                          1.5,
+                          1.75,
+                          2,
+                        ])
+                          PopupMenuItem<double>(value: v, child: Text('${v}x')),
+                      ],
                     ),
                     IconButton(
-                      iconSize: 62,
-                      color: Colors.white,
-                      onPressed: _player.playOrPause,
-                      icon: StreamBuilder<bool>(
-                        stream: _player.stream.playing,
-                        initialData: _player.state.playing,
-                        builder: (_, s) => Icon(
-                          s.data == true
-                              ? Icons.pause_circle_filled
-                              : Icons.play_circle_fill,
-                        ),
+                      tooltip: 'Fit mode',
+                      onPressed: _changeFit,
+                      icon: Icon(
+                        _settings.fitMode == 'contain'
+                            ? Icons.fit_screen
+                            : _settings.fitMode == 'cover'
+                            ? Icons.crop
+                            : Icons.aspect_ratio,
+                        color: Colors.white,
                       ),
                     ),
                     IconButton(
-                      iconSize: 42,
-                      color: Colors.white,
-                      onPressed: () => _seekBy(_settings.seekLengthSeconds),
-                      icon: const Icon(Icons.forward_10),
+                      tooltip: 'Lock screen',
+                      onPressed: () => setState(() => _locked = true),
+                      icon: const Icon(Icons.lock_outline, color: Colors.white),
                     ),
                   ],
                 ),
               ),
-              SafeArea(
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                    child: StreamBuilder<Duration>(
-                      stream: _player.stream.position,
-                      initialData: _player.state.position,
-                      builder: (_, ps) => StreamBuilder<Duration>(
-                        stream: _player.stream.duration,
-                        initialData: _player.state.duration,
-                        builder: (_, ds) {
-                          final Duration position = _scrubbing
-                              ? _previewPosition
-                              : ps.data ?? Duration.zero;
-                          final Duration duration = ds.data ?? Duration.zero;
-                          return Row(
-                            children: <Widget>[
-                              Text(
-                                _time(position),
-                                style: const TextStyle(color: Colors.white),
-                              ),
-                              Expanded(
-                                child: Slider(
-                                  value: duration.inMilliseconds == 0
-                                      ? 0
-                                      : (position.inMilliseconds /
-                                                duration.inMilliseconds)
-                                            .clamp(0, 1),
-                                  onChanged: (v) => setState(() {
-                                    _scrubbing = true;
-                                    _previewPosition = Duration(
+            ),
+            Center(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  IconButton(
+                    iconSize: 42,
+                    color: Colors.white,
+                    onPressed: () => _seekBy(-_settings.seekLengthSeconds),
+                    icon: const Icon(Icons.replay_10),
+                  ),
+                  IconButton(
+                    iconSize: 62,
+                    color: Colors.white,
+                    onPressed: _player.playOrPause,
+                    icon: StreamBuilder<bool>(
+                      stream: _player.stream.playing,
+                      initialData: _player.state.playing,
+                      builder: (_, s) => Icon(
+                        s.data == true
+                            ? Icons.pause_circle_filled
+                            : Icons.play_circle_fill,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    iconSize: 42,
+                    color: Colors.white,
+                    onPressed: () => _seekBy(_settings.seekLengthSeconds),
+                    icon: const Icon(Icons.forward_10),
+                  ),
+                ],
+              ),
+            ),
+            SafeArea(
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  child: StreamBuilder<Duration>(
+                    stream: _player.stream.position,
+                    initialData: _player.state.position,
+                    builder: (_, ps) => StreamBuilder<Duration>(
+                      stream: _player.stream.duration,
+                      initialData: _player.state.duration,
+                      builder: (_, ds) {
+                        final Duration position = _scrubbing
+                            ? _previewPosition
+                            : ps.data ?? Duration.zero;
+                        final Duration duration = ds.data ?? Duration.zero;
+                        return Row(
+                          children: <Widget>[
+                            Text(
+                              _time(position),
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                            Expanded(
+                              child: Slider(
+                                value: duration.inMilliseconds == 0
+                                    ? 0
+                                    : (position.inMilliseconds /
+                                              duration.inMilliseconds)
+                                          .clamp(0, 1),
+                                onChanged: (v) => setState(() {
+                                  _scrubbing = true;
+                                  _previewPosition = Duration(
+                                    milliseconds: (duration.inMilliseconds * v)
+                                        .round(),
+                                  );
+                                }),
+                                onChangeEnd: (v) {
+                                  _player.seek(
+                                    Duration(
                                       milliseconds:
                                           (duration.inMilliseconds * v).round(),
-                                    );
-                                  }),
-                                  onChangeEnd: (v) {
-                                    _player.seek(
-                                      Duration(
-                                        milliseconds:
-                                            (duration.inMilliseconds * v)
-                                                .round(),
-                                      ),
-                                    );
-                                    setState(() => _scrubbing = false);
-                                  },
-                                ),
+                                    ),
+                                  );
+                                  setState(() => _scrubbing = false);
+                                },
                               ),
-                              Text(
-                                _time(duration),
-                                style: const TextStyle(color: Colors.white),
+                            ),
+                            Text(
+                              _time(duration),
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                            IconButton(
+                              tooltip: 'Screenshot',
+                              onPressed: _capture,
+                              icon: const Icon(
+                                Icons.photo_camera_outlined,
+                                color: Colors.white,
                               ),
-                              IconButton(
-                                tooltip: 'Screenshot',
-                                onPressed: _capture,
-                                icon: const Icon(
-                                  Icons.photo_camera_outlined,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ],
-                          );
-                        },
-                      ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ),
               ),
-            ],
-            if (_locked)
-              Center(
-                child: IconButton.filledTonal(
-                  tooltip: 'Unlock screen',
-                  onPressed: () => setState(() => _locked = false),
-                  icon: const Icon(Icons.lock_open),
-                ),
-              ),
-            if (_fast)
-              const Align(
-                alignment: Alignment.topCenter,
-                child: SafeArea(
-                  child: Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text(
-                      '2× speed',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            ),
           ],
-        ),
+          if (_locked)
+            Center(
+              child: IconButton.filledTonal(
+                tooltip: 'Unlock screen',
+                onPressed: () => setState(() => _locked = false),
+                icon: const Icon(Icons.lock_open),
+              ),
+            ),
+          if (_fast)
+            const Align(
+              alignment: Alignment.topCenter,
+              child: SafeArea(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    '2× speed',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/open_source_licenses.dart';
 import '../data/settings_controller.dart';
+import '../data/yoru_audio_handler.dart';
 import '../models/app_settings.dart';
 import '../models/yoru_theme_tokens.dart';
 import '../widgets/miuix_components.dart';
@@ -13,9 +14,10 @@ import '../widgets/yoru_icons.dart';
 import 'local_player_screen.dart';
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, required this.settings});
+  const AppShell({super.key, required this.settings, this.audioHandler});
 
   final SettingsController settings;
+  final YoruAudioHandler? audioHandler;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -62,7 +64,10 @@ class _AppShellState extends State<AppShell> {
     if (_selectedIndex >= tabs.length) _selectedIndex = tabs.length - 1;
     final List<Widget> pages = tabs.map((YoruTabId tab) {
       return switch (tab) {
-        YoruTabId.home => LocalPlayerHome(settings: widget.settings),
+        YoruTabId.home => LocalPlayerHome(
+          settings: widget.settings,
+          audioHandler: widget.audioHandler,
+        ),
         YoruTabId.search => const _PlaceholderScreen(
           title: 'Search',
           icon: Icons.search,

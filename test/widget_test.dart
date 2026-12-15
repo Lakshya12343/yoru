@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yoru/data/settings_controller.dart';
+import 'package:yoru/data/recent_videos_store.dart';
 import 'package:yoru/main.dart';
 import 'package:yoru/models/app_settings.dart';
 import 'package:yoru/widgets/miuix_navigation_bar.dart';
@@ -44,6 +45,32 @@ void main() {
     await settings.resetAppearance();
     expect(settings.appearance.themeMode, YoruThemeMode.system);
     expect(settings.appearance.cornerRadius, 16);
+  });
+
+  test('recent video history remembers order and removes duplicates', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final RecentVideosStore store = RecentVideosStore();
+    await store.add('/videos/one.mp4');
+    await store.add('/videos/two.mkv');
+    await store.add('/videos/one.mp4');
+    expect(await store.load(), <String>['/videos/one.mp4', '/videos/two.mkv']);
+    await store.remove('/videos/one.mp4');
+    expect(await store.load(), <String>['/videos/two.mkv']);
+  });
+
+  testWidgets('home shows videos saved in recent history', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'yoru_recent_videos_v1': <String>['/videos/episode-one.mkv'],
+    });
+    final SettingsController settings = SettingsController();
+    await settings.load();
+    await tester.pumpWidget(YoruApp(settings: settings));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Recent videos'), findsOneWidget);
+    expect(find.text('episode-one.mkv'), findsOneWidget);
   });
 
   testWidgets('app shell shows Yoru tabs and searchable settings', (

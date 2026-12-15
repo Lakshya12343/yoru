@@ -17,6 +17,8 @@ flutter test
 flutter build apk --release
 ```
 
+Release APKs built by GitHub Actions use a stable signing key stored in repository Actions secrets. The first APK signed with that key requires removing an older build that used a temporary debug key; later APKs can update it in place. While a video is playing, Yoru keeps audio playback running when you switch to another app.
+
 ## License
 
 Licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import 'package:dynamic_color/dynamic_color.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'data/settings_controller.dart';
+import 'data/yoru_audio_handler.dart';
 import 'models/app_settings.dart';
 import 'models/yoru_theme_tokens.dart';
 import 'screens/app_shell.dart';
@@ -14,13 +16,25 @@ Future<void> main() async {
   MediaKit.ensureInitialized();
   final SettingsController settings = SettingsController();
   await settings.load();
-  runApp(YoruApp(settings: settings));
+  final YoruAudioHandler audioHandler =
+      await AudioService.init<YoruAudioHandler>(
+        builder: () => YoruAudioHandler(
+          hardwareDecoding: settings.player.hardwareDecoding,
+        ),
+        config: const AudioServiceConfig(
+          androidNotificationChannelId: 'com.yoru.app.playback',
+          androidNotificationChannelName: 'Yoru playback',
+          androidNotificationOngoing: true,
+        ),
+      );
+  runApp(YoruApp(settings: settings, audioHandler: audioHandler));
 }
 
 class YoruApp extends StatelessWidget {
-  const YoruApp({super.key, required this.settings});
+  const YoruApp({super.key, required this.settings, this.audioHandler});
 
   final SettingsController settings;
+  final YoruAudioHandler? audioHandler;
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +63,7 @@ class YoruApp extends StatelessWidget {
                 title: 'Yoru',
                 debugShowCheckedModeBanner: false,
                 theme: YoruTheme.toMaterialTheme(colors, textStyles),
-                home: AppShell(settings: settings),
+                home: AppShell(settings: settings, audioHandler: audioHandler),
               ),
             );
           },

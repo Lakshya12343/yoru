@@ -36,8 +36,22 @@ jobs:
       - name: Run tests
         run: flutter test
 
+      - name: Prepare stable release signing key
+        env:
+          YORU_RELEASE_KEYSTORE_BASE64: ${{ secrets.YORU_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$YORU_RELEASE_KEYSTORE_BASE64" ]; then
+            mkdir -p "$RUNNER_TEMP/yoru-signing"
+            printf '%s' "$YORU_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/yoru-signing/yoru-release.jks"
+          fi
+
       - name: Build release APK
         run: flutter build apk --release
+        env:
+          YORU_RELEASE_KEYSTORE: ${{ secrets.YORU_RELEASE_KEYSTORE_BASE64 != '' && format('{0}/yoru-signing/yoru-release.jks', runner.temp) || '' }}
+          YORU_RELEASE_STORE_PASSWORD: ${{ secrets.YORU_RELEASE_STORE_PASSWORD }}
+          YORU_RELEASE_KEY_ALIAS: ${{ secrets.YORU_RELEASE_KEY_ALIAS }}
+          YORU_RELEASE_KEY_PASSWORD: ${{ secrets.YORU_RELEASE_KEY_PASSWORD }}
 
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4

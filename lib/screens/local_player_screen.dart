@@ -427,7 +427,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
               child: Video(
                 controller: _video,
                 fit: _fit,
-                controls: NoVideoControls,
+                controls: (_) => const SizedBox.shrink(),
               ),
             ),
           ),
@@ -573,9 +573,12 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
                 ],
               ),
             ),
-            SafeArea(
-              child: Align(
-                alignment: Alignment.bottomCenter,
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: SafeArea(
+                top: false,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
                   child: StreamBuilder<Duration>(

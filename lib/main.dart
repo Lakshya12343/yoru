@@ -2,6 +2,7 @@
 
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
 
 import 'data/settings_controller.dart';
 import 'models/app_settings.dart';
@@ -10,6 +11,7 @@ import 'screens/app_shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
   final SettingsController settings = SettingsController();
   await settings.load();
   runApp(YoruApp(settings: settings));

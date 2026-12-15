@@ -352,6 +352,7 @@ class PlayerSettings {
     this.holdSpeedEnabled = true,
     this.holdSpeed = 2.0,
     this.pinchZoomEnabled = true,
+    this.fitMode = 'contain',
     this.skipIntroSeconds = 85,
     this.autoplayNext = true,
     this.autoplayCountdownSeconds = 5,
@@ -386,6 +387,7 @@ class PlayerSettings {
   final bool holdSpeedEnabled;
   final double holdSpeed;
   final bool pinchZoomEnabled;
+  final String fitMode;
   final int skipIntroSeconds;
   final bool autoplayNext;
   final int autoplayCountdownSeconds;
@@ -417,6 +419,7 @@ class PlayerSettings {
     bool? holdSpeedEnabled,
     double? holdSpeed,
     bool? pinchZoomEnabled,
+    String? fitMode,
     int? skipIntroSeconds,
     bool? autoplayNext,
     int? autoplayCountdownSeconds,
@@ -450,6 +453,7 @@ class PlayerSettings {
       holdSpeedEnabled: holdSpeedEnabled ?? this.holdSpeedEnabled,
       holdSpeed: (holdSpeed ?? this.holdSpeed).clamp(1.25, 3.0),
       pinchZoomEnabled: pinchZoomEnabled ?? this.pinchZoomEnabled,
+      fitMode: fitMode ?? this.fitMode,
       skipIntroSeconds: (skipIntroSeconds ?? this.skipIntroSeconds).clamp(
         10,
         150,
@@ -498,6 +502,7 @@ class PlayerSettings {
     'holdSpeedEnabled': holdSpeedEnabled,
     'holdSpeed': holdSpeed,
     'pinchZoomEnabled': pinchZoomEnabled,
+    'fitMode': fitMode,
     'skipIntroSeconds': skipIntroSeconds,
     'autoplayNext': autoplayNext,
     'autoplayCountdownSeconds': autoplayCountdownSeconds,
@@ -546,6 +551,10 @@ class PlayerSettings {
         3.0,
       ),
       pinchZoomEnabled: json['pinchZoomEnabled'] as bool? ?? d.pinchZoomEnabled,
+      fitMode:
+          const <String>['contain', 'cover', 'fill'].contains(json['fitMode'])
+          ? json['fitMode'] as String
+          : d.fitMode,
       skipIntroSeconds:
           ((json['skipIntroSeconds'] as num?)?.toInt() ?? d.skipIntroSeconds)
               .clamp(10, 150),

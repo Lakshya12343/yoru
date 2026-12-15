@@ -10,6 +10,7 @@ import '../widgets/miuix_components.dart';
 import '../widgets/miuix_navigation_bar.dart';
 import '../widgets/miuix_top_app_bar.dart';
 import '../widgets/yoru_icons.dart';
+import 'local_player_screen.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.settings});
@@ -61,12 +62,7 @@ class _AppShellState extends State<AppShell> {
     if (_selectedIndex >= tabs.length) _selectedIndex = tabs.length - 1;
     final List<Widget> pages = tabs.map((YoruTabId tab) {
       return switch (tab) {
-        YoruTabId.home => const _PlaceholderScreen(
-          title: 'Yoru',
-          subtitle: 'Your local anime library',
-          icon: Icons.play_circle_outline,
-          message: 'Your anime, ready when you are.',
-        ),
+        YoruTabId.home => LocalPlayerHome(settings: widget.settings),
         YoruTabId.search => const _PlaceholderScreen(
           title: 'Search',
           icon: Icons.search,
@@ -119,19 +115,16 @@ class _PlaceholderScreen extends StatelessWidget {
     required this.title,
     required this.message,
     required this.icon,
-    this.subtitle = '',
   });
 
   final String title;
   final String message;
   final IconData icon;
-  final String subtitle;
 
   @override
   Widget build(BuildContext context) {
     return MiuixScaffold(
       title: title,
-      subtitle: subtitle,
       pinned: false,
       bodyBuilder:
           (BuildContext context, ScrollController controller, double topInset) {
@@ -201,6 +194,118 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'Layout',
         'Use the floating navigation pill',
         _floatingControl(),
+      ),
+      _SettingEntry(
+        'Hardware decoding',
+        'Player',
+        'Use Android hardware video decoding when supported',
+        Switch.adaptive(
+          value: widget.settings.player.hardwareDecoding,
+          onChanged: (bool value) => widget.settings.updatePlayer(
+            (PlayerSettings p) => p.copyWith(hardwareDecoding: value),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Double-tap seek length',
+        'Player',
+        '${widget.settings.player.seekLengthSeconds} seconds',
+        SizedBox(
+          width: 120,
+          child: Slider(
+            min: 5,
+            max: 60,
+            divisions: 11,
+            value: widget.settings.player.seekLengthSeconds.toDouble(),
+            onChanged: (double value) => widget.settings.updatePlayer(
+              (PlayerSettings p) =>
+                  p.copyWith(seekLengthSeconds: value.round()),
+            ),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Double-tap seek',
+        'Player',
+        'Seek ${widget.settings.player.seekLengthSeconds} seconds on double tap',
+        Switch.adaptive(
+          value: widget.settings.player.doubleTapSeekEnabled,
+          onChanged: (v) => widget.settings.updatePlayer(
+            (p) => p.copyWith(doubleTapSeekEnabled: v),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Brightness swipe',
+        'Player',
+        'Adjust screen brightness with a left-side vertical swipe',
+        Switch.adaptive(
+          value: widget.settings.player.brightnessSwipeEnabled,
+          onChanged: (v) => widget.settings.updatePlayer(
+            (p) => p.copyWith(brightnessSwipeEnabled: v),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Volume swipe',
+        'Player',
+        'Adjust system volume with a right-side vertical swipe',
+        Switch.adaptive(
+          value: widget.settings.player.volumeSwipeEnabled,
+          onChanged: (v) => widget.settings.updatePlayer(
+            (p) => p.copyWith(volumeSwipeEnabled: v),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Swipe to scrub',
+        'Player',
+        'Horizontal swipe seeks through the video',
+        Switch.adaptive(
+          value: widget.settings.player.scrubSwipeEnabled,
+          onChanged: (v) => widget.settings.updatePlayer(
+            (p) => p.copyWith(scrubSwipeEnabled: v),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Hold for faster playback',
+        'Player',
+        'Temporarily play at ${widget.settings.player.holdSpeed}x',
+        Switch.adaptive(
+          value: widget.settings.player.holdSpeedEnabled,
+          onChanged: (v) => widget.settings.updatePlayer(
+            (p) => p.copyWith(holdSpeedEnabled: v),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Pinch to zoom',
+        'Player',
+        'Zoom the picture using a two-finger pinch',
+        Switch.adaptive(
+          value: widget.settings.player.pinchZoomEnabled,
+          onChanged: (v) => widget.settings.updatePlayer(
+            (p) => p.copyWith(pinchZoomEnabled: v),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Gesture sensitivity',
+        'Player',
+        'Swipe distance multiplier',
+        SizedBox(
+          width: 120,
+          child: Slider(
+            min: .3,
+            max: 2,
+            divisions: 17,
+            value: widget.settings.player.gestureSensitivity,
+            onChanged: (v) => widget.settings.updatePlayer(
+              (p) => p.copyWith(gestureSensitivity: v),
+            ),
+          ),
+        ),
       ),
       _SettingEntry(
         'About Yoru',

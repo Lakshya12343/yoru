@@ -19,6 +19,17 @@ void main() {
     expect(restored.appearance.cornerRadius, 16);
     expect(restored.appearance.animationsEnabled, isTrue);
     expect(restored.layout.visibleTabs, YoruTabId.values);
+    expect(restored.player.hardwareDecoding, isTrue);
+    expect(restored.player.seekLengthSeconds, 10);
+    expect(restored.player.fitMode, 'contain');
+    final AppSettings customized = restored.copyWith(
+      player: restored.player.copyWith(fitMode: 'cover', seekLengthSeconds: 20),
+    );
+    final AppSettings customizedRestored = AppSettings.fromJson(
+      customized.toJson(),
+    );
+    expect(customizedRestored.player.fitMode, 'cover');
+    expect(customizedRestored.player.seekLengthSeconds, 20);
   });
 
   test('settings update persists and reset restores defaults', () async {

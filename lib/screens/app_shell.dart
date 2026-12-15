@@ -22,6 +22,7 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   late int _selectedIndex;
+  late final PageController _pageController;
 
   @override
   void initState() {
@@ -29,6 +30,31 @@ class _AppShellState extends State<AppShell> {
     final List<YoruTabId> tabs = widget.settings.layout.visibleTabs;
     _selectedIndex = tabs.indexOf(widget.settings.layout.startTab);
     if (_selectedIndex < 0) _selectedIndex = 0;
+    _pageController = PageController(initialPage: _selectedIndex);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _selectTab(int index) {
+    if (index == _selectedIndex) return;
+    final int distance = (index - _selectedIndex).abs();
+    final bool animate = YoruTheme.of(context).animationsEnabled;
+    setState(() => _selectedIndex = index);
+    if (animate) {
+      _pageController.animateToPage(
+        index,
+        duration: Duration(
+          milliseconds: 100 * (distance < 2 ? 2 : distance) + 100,
+        ),
+        curve: Curves.easeInOut,
+      );
+    } else {
+      _pageController.jumpToPage(index);
+    }
   }
 
   @override
@@ -70,22 +96,22 @@ class _AppShellState extends State<AppShell> {
     }).toList();
 
     return Scaffold(
-      body: IndexedStack(index: _selectedIndex, children: pages),
+      body: PageView(
+        controller: _pageController,
+        physics: const NeverScrollableScrollPhysics(),
+        children: pages,
+      ),
       bottomNavigationBar: widget.settings.appearance.floatingBottomBar
-          ? null
-          : MiuixDockedNavigationBar(
-              items: destinations,
-              selectedIndex: _selectedIndex,
-              onSelected: (int index) => setState(() => _selectedIndex = index),
-            ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-      floatingActionButton: widget.settings.appearance.floatingBottomBar
           ? MiuixFloatingNavigationBar(
               items: destinations,
               selectedIndex: _selectedIndex,
-              onSelected: (int index) => setState(() => _selectedIndex = index),
+              onSelected: _selectTab,
             )
-          : null,
+          : MiuixDockedNavigationBar(
+              items: destinations,
+              selectedIndex: _selectedIndex,
+              onSelected: _selectTab,
+            ),
     );
   }
 }
@@ -335,7 +361,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     icon: const Icon(Icons.chevron_right),
     onPressed: () => Navigator.of(
       context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const AboutScreen())),
+    ).push(MiuixSubpageRoute<void>(builder: (_) => const AboutScreen())),
   );
 
   Widget _licensesControl(BuildContext context) => IconButton(
@@ -343,7 +369,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     icon: const Icon(Icons.chevron_right),
     onPressed: () => Navigator.of(
       context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const LicensesScreen())),
+    ).push(MiuixSubpageRoute<void>(builder: (_) => const LicensesScreen())),
   );
 
   Widget _resetControl(BuildContext context) => TextButton(

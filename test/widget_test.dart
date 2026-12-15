@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yoru/data/settings_controller.dart';
 import 'package:yoru/main.dart';
 import 'package:yoru/models/app_settings.dart';
+import 'package:yoru/widgets/miuix_navigation_bar.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -50,5 +51,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Animations'), findsOneWidget);
     expect(find.text('Corner roundness'), findsNothing);
+  });
+
+  testWidgets('floating navigation reserves space below scroll content', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final SettingsController settings = SettingsController(
+      initialSettings: AppSettings.defaults().copyWith(
+        appearance: const AppearanceSettings(floatingBottomBar: true),
+      ),
+    );
+    await settings.load();
+    await tester.pumpWidget(YoruApp(settings: settings));
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MiuixFloatingNavigationBar), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

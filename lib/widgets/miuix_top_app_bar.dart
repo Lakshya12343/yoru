@@ -365,12 +365,26 @@ class _MiuixScaffoldState extends State<MiuixScaffold>
           animation: secondary,
           builder: (BuildContext context, Widget? child) {
             final double t = Curves.easeInOut.transform(secondary.value);
-            return Transform.translate(
-              offset: Offset(
-                -width * YoruMetrics.subpageParallaxFraction * t,
-                0,
-              ),
-              child: child,
+            return Stack(
+              children: <Widget>[
+                Transform.translate(
+                  offset: Offset(
+                    -width * YoruMetrics.subpageParallaxFraction * t,
+                    0,
+                  ),
+                  child: child,
+                ),
+                if (t > 0)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: ColoredBox(
+                        color: Colors.black.withValues(
+                          alpha: YoruMetrics.subpageDimAmount * t,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             );
           },
           child: scaffold,
@@ -378,6 +392,52 @@ class _MiuixScaffoldState extends State<MiuixScaffold>
       },
     );
   }
+}
+
+/// OpenRecorder-style right-to-left settings subpage transition.
+class MiuixSubpageRoute<T> extends PageRouteBuilder<T> {
+  MiuixSubpageRoute({required WidgetBuilder builder})
+    : super(
+        transitionDuration: YoruMetrics.subpageTransitionDuration,
+        reverseTransitionDuration: YoruMetrics.subpageTransitionDuration,
+        pageBuilder:
+            (
+              BuildContext context,
+              Animation<double> animation,
+              Animation<double> secondaryAnimation,
+            ) => builder(context),
+        transitionsBuilder:
+            (
+              BuildContext context,
+              Animation<double> animation,
+              Animation<double> secondaryAnimation,
+              Widget child,
+            ) {
+              final Animation<double> eased = CurvedAnimation(
+                parent: animation,
+                curve: Curves.easeInOut,
+              );
+              return AnimatedBuilder(
+                animation: eased,
+                child: child,
+                builder: (BuildContext context, Widget? child) {
+                  final double t = eased.value;
+                  return ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      YoruMetrics.subpageCornerRadius * (1 - t),
+                    ),
+                    child: Transform.translate(
+                      offset: Offset(
+                        MediaQuery.sizeOf(context).width * (1 - t),
+                        0,
+                      ),
+                      child: child,
+                    ),
+                  );
+                },
+              );
+            },
+      );
 }
 
 class _SmallTitleHeader extends StatelessWidget {

@@ -23,10 +23,12 @@ class LocalLibraryScreen extends StatefulWidget {
     super.key,
     required this.settings,
     this.audioHandler,
+    this.managementOnly = false,
   });
 
   final SettingsController settings;
   final YoruAudioHandler? audioHandler;
+  final bool managementOnly;
 
   @override
   State<LocalLibraryScreen> createState() => _LocalLibraryScreenState();
@@ -338,12 +340,17 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
   Widget build(BuildContext context) {
     final LocalSeries? selected = _selectedSeries;
     return MiuixScaffold(
-      title: selected?.title ?? 'Library',
+      title: widget.managementOnly
+          ? 'Local library'
+          : selected?.title ?? 'Library',
       pinned: true,
       bodyBuilder:
           (BuildContext context, ScrollController controller, double topInset) {
             if (_loading) {
               return const Center(child: CircularProgressIndicator());
+            }
+            if (widget.managementOnly) {
+              return _buildLibraryManagement(controller, topInset);
             }
             if (selected != null) {
               return _buildSeriesDetail(selected, controller, topInset);
@@ -359,48 +366,11 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
       controller: controller,
       padding: EdgeInsets.fromLTRB(12, topInset + 12, 12, 32),
       children: <Widget>[
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: <Widget>[
-            FilledButton.icon(
-              onPressed: _pickAndScanFolder,
-              icon: const Icon(Icons.create_new_folder_outlined),
-              label: const Text('Add folder'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _rescanFolders,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Rescan'),
-            ),
-            OutlinedButton.icon(
-              onPressed: series.isEmpty ? null : _bulkImport,
-              icon: const Icon(Icons.image_search_outlined),
-              label: const Text('Import covers'),
-            ),
-          ],
-        ),
-        if (_folders.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 16),
-          for (final String folder in _folders)
-            ListTile(
-              leading: const Icon(Icons.folder_outlined),
-              title: Text(
-                Uri.tryParse(folder)?.pathSegments.lastOrNull ?? folder,
-              ),
-              subtitle: const Text('Folder access is saved on this device'),
-              trailing: IconButton(
-                tooltip: 'Remove folder',
-                onPressed: () => _removeFolder(folder),
-                icon: const Icon(Icons.close),
-              ),
-            ),
-        ],
         if (series.isEmpty)
           const Padding(
             padding: EdgeInsets.only(top: 64),
             child: Text(
-              'Choose a folder to scan local episodes.',
+              'No local episodes yet. Add a folder in Settings to scan your videos.',
               textAlign: TextAlign.center,
             ),
           )
@@ -441,6 +411,63 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
       ],
     );
   }
+
+  Widget _buildLibraryManagement(
+    ScrollController controller,
+    double topInset,
+  ) => ListView(
+    controller: controller,
+    padding: EdgeInsets.fromLTRB(12, topInset + 12, 12, 32),
+    children: <Widget>[
+      FilledButton.icon(
+        onPressed: _pickAndScanFolder,
+        icon: const Icon(Icons.create_new_folder_outlined),
+        label: const Text('Add folder'),
+      ),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        onPressed: _rescanFolders,
+        icon: const Icon(Icons.refresh),
+        label: const Text('Rescan'),
+      ),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        onPressed: _series.isEmpty ? null : _bulkImport,
+        icon: const Icon(Icons.image_search_outlined),
+        label: const Text('Import covers'),
+      ),
+      const SizedBox(height: 16),
+      const MiuixSmallTitle('Folders'),
+      if (_folders.isEmpty)
+        const MiuixCard(
+          insideMargin: EdgeInsets.all(16),
+          child: Text('No folders added. Choose Add folder to scan videos.'),
+        )
+      else
+        for (final String folder in _folders)
+          MiuixCard(
+            margin: const EdgeInsets.only(bottom: 8),
+            insideMargin: const EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: 4,
+            ),
+            child: ListTile(
+              leading: const Icon(Icons.folder_outlined),
+              title: Text(
+                Uri.tryParse(folder)?.pathSegments.lastOrNull ?? folder,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: const Text('Folder access is saved on this device'),
+              trailing: IconButton(
+                tooltip: 'Remove folder',
+                onPressed: () => _removeFolder(folder),
+                icon: const Icon(Icons.close),
+              ),
+            ),
+          ),
+    ],
+  );
 
   Widget _buildSeriesDetail(
     LocalSeries item,

@@ -78,7 +78,10 @@ class _AppShellState extends State<AppShell> {
           settings: widget.settings,
           audioHandler: widget.audioHandler,
         ),
-        YoruTabId.settings => SettingsScreen(settings: widget.settings),
+        YoruTabId.settings => SettingsScreen(
+          settings: widget.settings,
+          audioHandler: widget.audioHandler,
+        ),
       };
     }).toList();
 
@@ -154,9 +157,10 @@ class _PlaceholderScreen extends StatelessWidget {
 }
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.settings});
+  const SettingsScreen({super.key, required this.settings, this.audioHandler});
 
   final SettingsController settings;
+  final YoruAudioHandler? audioHandler;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -384,6 +388,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
           value: widget.settings.player.backgroundAudio,
           onChanged: (bool value) => widget.settings.updatePlayer(
             (PlayerSettings p) => p.copyWith(backgroundAudio: value),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'Local library folders and covers',
+        'Library',
+        'Add folder, rescan local videos, import covers and manage saved folder access',
+        IconButton(
+          tooltip: 'Manage local library',
+          icon: const Icon(Icons.chevron_right),
+          onPressed: () => Navigator.of(context).push<void>(
+            MiuixSubpageRoute<void>(
+              builder: (_) => LocalLibraryScreen(
+                settings: widget.settings,
+                audioHandler: widget.audioHandler,
+                managementOnly: true,
+              ),
+            ),
           ),
         ),
       ),

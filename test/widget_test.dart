@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yoru/data/settings_controller.dart';
@@ -12,6 +13,7 @@ import 'package:yoru/data/playback_continuity.dart';
 import 'package:yoru/data/local_library.dart';
 import 'package:yoru/data/cover_store.dart';
 import 'package:yoru/data/local_library_scanner.dart';
+import 'package:yoru/data/subtitle_renderer_config.dart';
 import 'package:yoru/main.dart';
 import 'package:yoru/models/app_settings.dart';
 import 'package:yoru/widgets/miuix_navigation_bar.dart';
@@ -121,6 +123,41 @@ void main() {
       );
     },
   );
+
+  test('subtitle settings map to Flutter overlay and libmpv properties', () {
+    const PlayerSettings settings = PlayerSettings(
+      subtitleFont: 'serif',
+      subtitleSize: 48,
+      subtitleColorArgb: 0xFFFFCC00,
+      subtitleOutlineColorArgb: 0xFF112233,
+      subtitleOutlineSize: 3,
+      subtitleBackgroundOpacity: .4,
+      subtitlePosition: 80,
+      subtitleDelaySeconds: -1.25,
+      overrideAssStyles: true,
+    );
+
+    final SubtitleViewConfiguration flutter =
+        SubtitleRendererConfig.flutterView(settings, viewportHeight: 800);
+    expect(flutter.style.fontFamily, 'serif');
+    expect(flutter.style.fontSize, 48);
+    expect(flutter.style.color, const Color(0xFFFFCC00));
+    expect(flutter.style.backgroundColor, const Color(0x66000000));
+    expect(flutter.style.shadows, hasLength(8));
+    expect(flutter.padding.bottom, 160);
+
+    expect(SubtitleRendererConfig.mpvProperties(settings), <String, String>{
+      'sub-font': 'serif',
+      'sub-font-size': '48.0',
+      'sub-color': '1.0000/0.8000/0.0000/1.0000',
+      'sub-outline-color': '0.0667/0.1333/0.2000/1.0000',
+      'sub-border-size': '3.0',
+      'sub-back-color': '0/0/0/0.4',
+      'sub-pos': '80',
+      'sub-delay': '-1.25',
+      'sub-ass-override': 'force',
+    });
+  });
 
   test('intro and outro marker windows return correct skip targets', () {
     const EpisodeMarkers markers = EpisodeMarkers(
@@ -380,6 +417,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Animations'), findsOneWidget);
     expect(find.text('Corner roundness'), findsNothing);
+  });
+
+  testWidgets('local library management actions live under Settings', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final SettingsController settings = SettingsController();
+    await settings.load();
+    await tester.pumpWidget(YoruApp(settings: settings));
+    await tester.tap(find.text('Library'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add folder'), findsNothing);
+    expect(find.text('Rescan'), findsNothing);
+    expect(find.text('Import covers'), findsNothing);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'local library');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Manage local library'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add folder'), findsOneWidget);
+    expect(find.text('Rescan'), findsOneWidget);
+    expect(find.text('Import covers'), findsOneWidget);
   });
 
   testWidgets('floating navigation reserves space below scroll content', (

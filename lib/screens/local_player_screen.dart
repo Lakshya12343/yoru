@@ -14,6 +14,7 @@ import 'package:volume_controller/volume_controller.dart';
 
 import '../data/recent_videos_store.dart';
 import '../data/playback_continuity.dart';
+import '../data/subtitle_renderer_config.dart';
 import '../data/settings_controller.dart';
 import '../data/yoru_audio_handler.dart';
 import '../models/app_settings.dart';
@@ -284,7 +285,6 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
       startAt: resumeAt,
       useHardwareDecoding: _settings.hardwareDecoding,
     );
-    await _applySubtitleSettings();
     _externalSubtitleTracks = widget.externalSubtitlePaths
         .map(
           (String path) => SubtitleTrack.uri(
@@ -296,6 +296,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
     if (_externalSubtitleTracks.isNotEmpty) {
       await _player.setSubtitleTrack(_externalSubtitleTracks.first);
     }
+    await _applySubtitleSettings();
     await _pipChannel.invokeMethod<bool>('setEnabled', <String, Object>{
       'enabled': true,
     });
@@ -476,36 +477,10 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   Future<void> _applySubtitleSettings() async {
     final PlatformPlayer? platform = _player.platform;
     if (platform is! NativePlayer) return;
-    final PlayerSettings s = _settings;
-    String color(int argb) {
-      final Color value = Color(argb);
-      return '${(value.r * 255).round() / 255}/'
-          '${(value.g * 255).round() / 255}/'
-          '${(value.b * 255).round() / 255}/'
-          '${(value.a * 255).round() / 255}';
+    for (final MapEntry<String, String> property
+        in SubtitleRendererConfig.mpvProperties(_settings).entries) {
+      await platform.setProperty(property.key, property.value);
     }
-
-    await platform.setProperty('sub-font', s.subtitleFont);
-    await platform.setProperty('sub-font-size', s.subtitleSize.toString());
-    await platform.setProperty('sub-color', color(s.subtitleColorArgb));
-    await platform.setProperty(
-      'sub-outline-color',
-      color(s.subtitleOutlineColorArgb),
-    );
-    await platform.setProperty(
-      'sub-border-size',
-      s.subtitleOutlineSize.toString(),
-    );
-    await platform.setProperty(
-      'sub-back-color',
-      '0/0/0/${s.subtitleBackgroundOpacity}',
-    );
-    await platform.setProperty('sub-pos', s.subtitlePosition.toString());
-    await platform.setProperty('sub-delay', s.subtitleDelaySeconds.toString());
-    await platform.setProperty(
-      'sub-ass-override',
-      s.overrideAssStyles ? 'force' : 'no',
-    );
   }
 
   String _trackLabel(dynamic track) {
@@ -801,7 +776,10 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   ) async {
     await widget.settings.updatePlayer(change);
     await _applySubtitleSettings();
-    if (mounted) updateDialog(() {});
+    if (mounted) {
+      setState(() {});
+      updateDialog(() {});
+    }
   }
 
   void _showError(String message) {
@@ -1018,6 +996,10 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
               child: Video(
                 controller: _video,
                 fit: _fit,
+                subtitleViewConfiguration: SubtitleRendererConfig.flutterView(
+                  _settings,
+                  viewportHeight: size.height,
+                ),
                 controls: (_) => const SizedBox.shrink(),
               ),
             ),

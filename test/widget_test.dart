@@ -66,8 +66,21 @@ void main() {
     await tester.pumpWidget(YoruApp(settings: settings));
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.byType(MiuixFloatingNavigationBar), findsOneWidget);
+    expect(
+      tester
+          .widget<MiuixFloatingNavigationBar>(
+            find.byType(MiuixFloatingNavigationBar),
+          )
+          .selectedIndex,
+      3,
+    );
+    expect(find.text('Search settings'), findsOneWidget);
+    final Finder allSearchFields = find.byType(TextField, skipOffstage: false);
+    expect(allSearchFields, findsOneWidget);
+    expect(tester.getRect(allSearchFields).top, greaterThanOrEqualTo(40));
     expect(tester.takeException(), isNull);
   });
 }

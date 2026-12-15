@@ -207,75 +207,85 @@ class _MiuixFloatingNavigationBarState extends State<MiuixFloatingNavigationBar>
     final YoruColors colors = YoruTheme.colorsOf(context);
     final double bottomInset = MediaQuery.paddingOf(context).bottom;
 
-    return Padding(
-      padding: EdgeInsets.only(
-        left: YoruMetrics.floatingBarHorizontalPadding,
-        right: YoruMetrics.floatingBarHorizontalPadding,
-        top: YoruMetrics.floatingBarBottomSpacing,
-        bottom: YoruMetrics.floatingBarBottomSpacing + bottomInset,
-      ),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: YoruMetrics.floatingBarMaxWidth,
-          ),
-          child: Material(
-            elevation: YoruMetrics.floatingBarElevation,
-            shadowColor: Colors.black.withValues(alpha: 0.25),
-            color: colors.surfaceContainer,
-            shape: const StadiumBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: SizedBox(
-              height: YoruMetrics.floatingBarHeight,
-              child: Padding(
-                padding: const EdgeInsets.all(
-                  YoruMetrics.floatingBarInnerPadding,
-                ),
-                child: LayoutBuilder(
-                  builder: (BuildContext context, BoxConstraints constraints) {
-                    final int count = widget.items.isEmpty
-                        ? 1
-                        : widget.items.length;
-                    final double itemWidth = constraints.maxWidth / count;
-                    return Stack(
-                      children: <Widget>[
-                        AnimatedBuilder(
-                          animation: _indicatorController,
-                          builder: (BuildContext context, Widget? child) {
-                            final double clamped = _indicatorController.value
-                                .clamp(0.0, (count - 1).toDouble());
-                            return Transform.translate(
-                              offset: Offset(itemWidth * clamped, 0),
-                              child: child,
-                            );
-                          },
-                          child: Container(
-                            width: itemWidth,
-                            height: double.infinity,
-                            decoration: ShapeDecoration(
-                              color: colors.primary.withValues(
-                                alpha: YoruMetrics.floatingBarIndicatorAlpha,
+    return SizedBox(
+      height:
+          YoruMetrics.floatingBarHeight +
+          (YoruMetrics.floatingBarBottomSpacing * 2) +
+          bottomInset,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          YoruMetrics.floatingBarHorizontalPadding,
+          YoruMetrics.floatingBarBottomSpacing,
+          YoruMetrics.floatingBarHorizontalPadding,
+          YoruMetrics.floatingBarBottomSpacing + bottomInset,
+        ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: YoruMetrics.floatingBarMaxWidth,
+            ),
+            child: Material(
+              elevation: YoruMetrics.floatingBarElevation,
+              shadowColor: Colors.black.withValues(alpha: 0.25),
+              color: colors.surfaceContainer,
+              shape: const StadiumBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: SizedBox(
+                height: YoruMetrics.floatingBarHeight,
+                child: Padding(
+                  padding: const EdgeInsets.all(
+                    YoruMetrics.floatingBarInnerPadding,
+                  ),
+                  child: LayoutBuilder(
+                    builder:
+                        (BuildContext context, BoxConstraints constraints) {
+                          final int count = widget.items.isEmpty
+                              ? 1
+                              : widget.items.length;
+                          final double itemWidth = constraints.maxWidth / count;
+                          return Stack(
+                            children: <Widget>[
+                              AnimatedBuilder(
+                                animation: _indicatorController,
+                                builder: (BuildContext context, Widget? child) {
+                                  final double clamped = _indicatorController
+                                      .value
+                                      .clamp(0.0, (count - 1).toDouble());
+                                  return Transform.translate(
+                                    offset: Offset(itemWidth * clamped, 0),
+                                    child: child,
+                                  );
+                                },
+                                child: Container(
+                                  width: itemWidth,
+                                  height: double.infinity,
+                                  decoration: ShapeDecoration(
+                                    color: colors.primary.withValues(
+                                      alpha:
+                                          YoruMetrics.floatingBarIndicatorAlpha,
+                                    ),
+                                    shape: const StadiumBorder(),
+                                  ),
+                                ),
                               ),
-                              shape: const StadiumBorder(),
-                            ),
-                          ),
-                        ),
-                        Row(
-                          children: List<Widget>.generate(widget.items.length, (
-                            int index,
-                          ) {
-                            return Expanded(
-                              child: _FloatingNavTab(
-                                item: widget.items[index],
-                                selected: index == widget.selectedIndex,
-                                onTap: () => widget.onSelected(index),
+                              Row(
+                                children: List<Widget>.generate(
+                                  widget.items.length,
+                                  (int index) {
+                                    return Expanded(
+                                      child: _FloatingNavTab(
+                                        item: widget.items[index],
+                                        selected: index == widget.selectedIndex,
+                                        onTap: () => widget.onSelected(index),
+                                      ),
+                                    );
+                                  },
+                                ),
                               ),
-                            );
-                          }),
-                        ),
-                      ],
-                    );
-                  },
+                            ],
+                          );
+                        },
+                  ),
                 ),
               ),
             ),

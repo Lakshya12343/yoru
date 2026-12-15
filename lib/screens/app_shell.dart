@@ -44,17 +44,15 @@ class _AppShellState extends State<AppShell> {
     final int distance = (index - _selectedIndex).abs();
     final bool animate = YoruTheme.of(context).animationsEnabled;
     setState(() => _selectedIndex = index);
-    if (animate) {
-      _pageController.animateToPage(
-        index,
-        duration: Duration(
-          milliseconds: 100 * (distance < 2 ? 2 : distance) + 100,
-        ),
-        curve: Curves.easeInOut,
-      );
-    } else {
+    if (!animate || distance > 1) {
       _pageController.jumpToPage(index);
+      return;
     }
+    _pageController.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
+    );
   }
 
   @override

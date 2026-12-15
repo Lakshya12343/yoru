@@ -12,6 +12,7 @@ import '../widgets/miuix_navigation_bar.dart';
 import '../widgets/miuix_top_app_bar.dart';
 import '../widgets/yoru_icons.dart';
 import 'local_player_screen.dart';
+import 'local_library_screen.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.settings, this.audioHandler});
@@ -73,10 +74,9 @@ class _AppShellState extends State<AppShell> {
           icon: Icons.search,
           message: 'Find anime by title, genre, season, or year.',
         ),
-        YoruTabId.library => const _PlaceholderScreen(
-          title: 'Library',
-          icon: Icons.video_library_outlined,
-          message: 'Your watching list and local episodes will appear here.',
+        YoruTabId.library => LocalLibraryScreen(
+          settings: widget.settings,
+          audioHandler: widget.audioHandler,
         ),
         YoruTabId.settings => SettingsScreen(settings: widget.settings),
       };

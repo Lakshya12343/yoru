@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yoru/data/settings_controller.dart';
 import 'package:yoru/data/recent_videos_store.dart';
 import 'package:yoru/data/playback_continuity.dart';
+import 'package:yoru/data/local_library.dart';
+import 'package:yoru/data/cover_store.dart';
+import 'package:yoru/data/local_library_scanner.dart';
 import 'package:yoru/main.dart';
 import 'package:yoru/models/app_settings.dart';
 import 'package:yoru/widgets/miuix_navigation_bar.dart';
@@ -205,6 +209,144 @@ void main() {
       ),
       isTrue,
     );
+  });
+
+  test('episode filenames parse and group into naturally ordered series', () {
+    final ParsedEpisodeName tagged = parseEpisodeFilename(
+      '[SubsPlease] Blue Lock - 02 [1080p].mkv',
+    );
+    expect(tagged.seriesTitle, 'Blue Lock');
+    expect(tagged.episodeNumber, 2);
+    final ParsedEpisodeName season = parseEpisodeFilename(
+      'Blue Lock S02E03 WEB-DL.mkv',
+    );
+    expect(season.seasonNumber, 2);
+    expect(season.episodeNumber, 3);
+    final List<LocalSeries> groups = groupLocalEpisodes(<LocalEpisode>[
+      const LocalEpisode(
+        name: 'Show 10.mkv',
+        sourceUri: 'file:///10',
+        folderUri: 'root',
+        seriesTitle: 'Show',
+        episodeNumber: 10,
+      ),
+      const LocalEpisode(
+        name: 'Show 2.mkv',
+        sourceUri: 'file:///2',
+        folderUri: 'root',
+        seriesTitle: 'Show',
+        episodeNumber: 2,
+      ),
+    ]);
+    expect(groups.single.episodes.map((e) => e.episodeNumber), <int?>[2, 10]);
+  });
+
+  test('local scan attaches adjacent SRT and ASS sidecars', () async {
+    final Directory directory = await Directory.systemTemp.createTemp(
+      'yoru-library-scan-',
+    );
+    try {
+      await File('${directory.path}/Blue Lock - 01.mkv').create();
+      await File('${directory.path}/Blue Lock - 01.srt').create();
+      await File('${directory.path}/Blue Lock - 01.en.ass').create();
+      await File('${directory.path}/Blue Lock - 02.srt').create();
+      final List<LocalEpisode> episodes = await LocalLibraryScanner().scan(
+        directory.uri,
+      );
+      expect(episodes, hasLength(1));
+      expect(episodes.single.episodeNumber, 1);
+      expect(episodes.single.subtitleUris, hasLength(2));
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  });
+
+  test(
+    'local library scans replace a folder and remove it independently',
+    () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final LocalLibraryStore store = LocalLibraryStore();
+      const LocalEpisode first = LocalEpisode(
+        name: 'Show 1.mp4',
+        sourceUri: 'file:///one',
+        folderUri: 'folder',
+        seriesTitle: 'Show',
+        episodeNumber: 1,
+      );
+      const LocalEpisode second = LocalEpisode(
+        name: 'Show 2.mp4',
+        sourceUri: 'file:///two',
+        folderUri: 'folder',
+        seriesTitle: 'Show',
+        episodeNumber: 2,
+      );
+      await store.saveFolderScan('folder', <LocalEpisode>[first]);
+      await store.saveFolderScan('folder', <LocalEpisode>[second]);
+      expect((await store.loadEpisodes()).single.episodeNumber, 2);
+      expect(await store.loadFolders(), <String>['folder']);
+      await store.removeFolder('folder');
+      expect(await store.loadFolders(), isEmpty);
+      expect(await store.loadEpisodes(), isEmpty);
+    },
+  );
+
+  test('bulk cover matcher recognizes cover and banner filenames', () {
+    const LocalSeries series = LocalSeries(
+      id: 'blue_lock_s1',
+      title: 'Blue Lock',
+      episodes: <LocalEpisode>[],
+    );
+    final List<CoverCandidate> matches = matchBulkCoverFiles(
+      documents: const <LibraryDocument>[
+        LibraryDocument(
+          name: 'Blue Lock.jpg',
+          uri: 'content://cover',
+          parentUri: 'root',
+        ),
+        LibraryDocument(
+          name: 'Blue Lock_banner.png',
+          uri: 'content://banner',
+          parentUri: 'root',
+        ),
+        LibraryDocument(
+          name: 'Unknown.jpg',
+          uri: 'content://other',
+          parentUri: 'root',
+        ),
+      ],
+      series: <LocalSeries>[series],
+    );
+    expect(matches.map((e) => e.kind), <CoverAssetKind>[
+      CoverAssetKind.cover,
+      CoverAssetKind.banner,
+    ]);
+  });
+
+  test('cover overrides persist and reset cleanly', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final Directory directory = await Directory.systemTemp.createTemp(
+      'yoru-covers-',
+    );
+    try {
+      final CoverStore store = CoverStore(
+        documentsDirectoryProvider: () async => directory,
+      );
+      final File saved = await store.saveBytes(
+        'blue_lock_s1',
+        CoverAssetKind.cover,
+        Uint8List.fromList(<int>[1, 2, 3]),
+      );
+      expect(
+        (await store.load('blue_lock_s1', CoverAssetKind.cover))?.path,
+        saved.path,
+      );
+      expect(await saved.readAsBytes(), <int>[1, 2, 3]);
+      await store.reset('blue_lock_s1', CoverAssetKind.cover);
+      expect(await store.load('blue_lock_s1', CoverAssetKind.cover), isNull);
+      expect(await saved.exists(), isFalse);
+    } finally {
+      await directory.delete(recursive: true);
+    }
   });
 
   testWidgets('home shows videos saved in recent history', (

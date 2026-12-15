@@ -19,6 +19,10 @@ flutter build apk --release
 
 Release APKs built by GitHub Actions use a stable signing key stored in repository Actions secrets. The first APK signed with that key requires removing an older build that used a temporary debug key; later APKs can update it in place. While a video is playing, Yoru keeps audio playback running when you switch to another app.
 
+## Local library
+
+Open **Library → Add folder** and choose a folder through Android's system folder picker. Yoru keeps read access to that folder, scans MP4 and MKV episodes, and matches adjacent SRT/ASS subtitle files by filename. Video data is copied into app-private storage when playback starts so the player can resume the same file later. Custom cover and banner images are saved under the app's `yoru_media` directory; choose **Import covers** to preview filename matches such as `Blue Lock.jpg` and `Blue Lock_banner.jpg` before applying them.
+
 ## License
 
 Licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).

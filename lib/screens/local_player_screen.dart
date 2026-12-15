@@ -182,10 +182,12 @@ class LocalPlayerScreen extends StatefulWidget {
     required this.path,
     required this.settings,
     required this.audioHandler,
+    this.externalSubtitlePaths = const <String>[],
   });
   final String path;
   final SettingsController settings;
   final YoruAudioHandler audioHandler;
+  final List<String> externalSubtitlePaths;
 
   @override
   State<LocalPlayerScreen> createState() => _LocalPlayerScreenState();
@@ -220,6 +222,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   Timer? _autoplayTimer;
   final PlaybackContinuityStore _continuity = const PlaybackContinuityStore();
   final Map<String, StreamSubscription<dynamic>> _subscriptions = {};
+  List<SubtitleTrack> _externalSubtitleTracks = <SubtitleTrack>[];
 
   PlayerSettings get _settings => widget.settings.player;
 
@@ -282,6 +285,17 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
       useHardwareDecoding: _settings.hardwareDecoding,
     );
     await _applySubtitleSettings();
+    _externalSubtitleTracks = widget.externalSubtitlePaths
+        .map(
+          (String path) => SubtitleTrack.uri(
+            Uri.file(path).toString(),
+            title: File(path).uri.pathSegments.last,
+          ),
+        )
+        .toList();
+    if (_externalSubtitleTracks.isNotEmpty) {
+      await _player.setSubtitleTrack(_externalSubtitleTracks.first);
+    }
     await _pipChannel.invokeMethod<bool>('setEnabled', <String, Object>{
       'enabled': true,
     });
@@ -558,6 +572,18 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
             for (final SubtitleTrack track in tracks)
               ListTile(
                 title: Text(track.id == 'no' ? 'Off' : _trackLabel(track)),
+                trailing: track == _player.state.track.subtitle
+                    ? const Icon(Icons.check)
+                    : null,
+                onTap: () async {
+                  await _player.setSubtitleTrack(track);
+                  if (context.mounted) Navigator.pop(context);
+                },
+              ),
+            for (final SubtitleTrack track in _externalSubtitleTracks)
+              ListTile(
+                leading: const Icon(Icons.subtitles_outlined),
+                title: Text(_trackLabel(track)),
                 trailing: track == _player.state.track.subtitle
                     ? const Icon(Icons.check)
                     : null,

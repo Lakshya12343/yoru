@@ -78,6 +78,8 @@ class AnimeLibraryRecord {
     this.about,
     this.genres,
     this.status,
+    this.favourite = false,
+    this.pick = false,
   });
 
   final int animeId;
@@ -88,6 +90,8 @@ class AnimeLibraryRecord {
   final String? about;
   final List<String>? genres;
   final String? status;
+  final bool favourite;
+  final bool pick;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'animeId': animeId,
@@ -98,6 +102,8 @@ class AnimeLibraryRecord {
     'about': about,
     'genres': genres,
     'status': status,
+    'favourite': favourite,
+    'pick': pick,
   };
 
   factory AnimeLibraryRecord.fromJson(Map<String, dynamic> json) =>
@@ -110,6 +116,8 @@ class AnimeLibraryRecord {
         about: json['about'] as String?,
         genres: (json['genres'] as List?)?.whereType<String>().toList(),
         status: json['status'] as String?,
+        favourite: json['favourite'] as bool? ?? false,
+        pick: json['pick'] as bool? ?? false,
       );
 
   AniListAnime apply(AniListAnime anime) => AniListAnime(
@@ -182,6 +190,8 @@ class AnimeLibraryStore {
         about: prior.about,
         genres: prior.genres,
         status: prior.status,
+        favourite: prior.favourite,
+        pick: prior.pick,
       ),
     );
     await (await _prefs).setString(
@@ -224,6 +234,8 @@ class AnimeLibraryStore {
         about: about ?? prior.about,
         genres: genres ?? prior.genres,
         status: status ?? prior.status,
+        favourite: prior.favourite,
+        pick: prior.pick,
       ),
     );
     await (await _prefs).setString(
@@ -244,6 +256,38 @@ class AnimeLibraryStore {
         animeId: prior.animeId,
         category: prior.category,
         localSeriesId: prior.localSeriesId,
+        favourite: prior.favourite,
+        pick: prior.pick,
+      ),
+    );
+    await (await _prefs).setString(
+      _entriesKey,
+      jsonEncode(entries.map((AnimeLibraryRecord e) => e.toJson()).toList()),
+    );
+  }
+
+  /// Puts an anime in or out of the Favourites and My Picks albums. An anime
+  /// that is not in the library yet is added as Planned.
+  Future<void> setAlbums(int animeId, {bool? favourite, bool? pick}) async {
+    final List<AnimeLibraryRecord> entries = await loadEntries();
+    final int index = entries.indexWhere(
+      (AnimeLibraryRecord e) => e.animeId == animeId,
+    );
+    final AnimeLibraryRecord prior = index < 0
+        ? AnimeLibraryRecord(animeId: animeId, category: 'Planned')
+        : entries.removeAt(index);
+    entries.add(
+      AnimeLibraryRecord(
+        animeId: animeId,
+        category: prior.category,
+        localSeriesId: prior.localSeriesId,
+        title: prior.title,
+        rating: prior.rating,
+        about: prior.about,
+        genres: prior.genres,
+        status: prior.status,
+        favourite: favourite ?? prior.favourite,
+        pick: pick ?? prior.pick,
       ),
     );
     await (await _prefs).setString(

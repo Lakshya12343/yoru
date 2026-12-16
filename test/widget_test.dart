@@ -19,6 +19,8 @@ import 'package:yoru/data/anime_library_store.dart';
 import 'package:yoru/main.dart';
 import 'package:yoru/models/app_settings.dart';
 import 'package:yoru/widgets/miuix_navigation_bar.dart';
+import 'package:yoru/widgets/anime_swipe_deck.dart';
+import 'package:yoru/models/yoru_theme_tokens.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -734,7 +736,7 @@ void main() {
     expect(find.text('Import covers'), findsOneWidget);
   });
 
-  testWidgets('Library shows AniList tracking categories', (
+  testWidgets('Library shows albums', (
     WidgetTester tester,
   ) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -745,10 +747,53 @@ void main() {
     );
     await tester.tap(find.text('Library'));
     await tester.pumpAndSettle();
-    expect(find.text('Anime tracker'), findsOneWidget);
-    expect(find.text('Watching'), findsOneWidget);
-    expect(find.text('Planned'), findsOneWidget);
+    expect(find.text('Albums'), findsOneWidget);
+    expect(find.text('Favourites'), findsOneWidget);
+    expect(find.text('My Picks'), findsOneWidget);
+    expect(find.text('Others'), findsOneWidget);
     expect(find.text('Auto-match'), findsOneWidget);
+  });
+
+  testWidgets('swipe deck skips left, completes right and undoes', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final SettingsController settings = SettingsController();
+    await settings.load();
+    final List<String> events = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: YoruTheme(
+          colors: settings.resolveColors(platformBrightness: Brightness.dark),
+          textStyles: YoruTextStyles.from(),
+          cornerRadius: 16,
+          animationsEnabled: true,
+          floatingBarInset: 0,
+          child: Scaffold(
+            body: AnimeSwipeDeck(
+              entries: const <AnimeLibraryRecord>[
+                AnimeLibraryRecord(animeId: 1, category: 'Planned', title: 'A'),
+                AnimeLibraryRecord(animeId: 2, category: 'Planned', title: 'B'),
+              ],
+              client: _offlineAniListClient(),
+              onTap: (_) => events.add('tap'),
+              onSkip: (e) => events.add('skip ${e.animeId}'),
+              onComplete: (e) => events.add('complete ${e.animeId}'),
+              onUndo: (e, completed) => events.add('undo ${e.animeId}'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('A'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('B'), const Offset(600, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('B'));
+    expect(events, <String>['skip 1', 'complete 2', 'undo 2', 'tap']);
   });
 
   testWidgets('floating navigation reserves space below scroll content', (

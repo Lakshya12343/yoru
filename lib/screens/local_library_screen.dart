@@ -20,7 +20,7 @@ import '../widgets/miuix_motion.dart' show MiuixPressFeedbackMode;
 import '../widgets/miuix_top_app_bar.dart';
 import 'cover_crop_screen.dart';
 import 'local_player_screen.dart';
-import 'anilist_screens.dart';
+import 'library_albums.dart';
 
 class LocalLibraryScreen extends StatefulWidget {
   const LocalLibraryScreen({

@@ -686,8 +686,11 @@ void main() {
     await tester.tap(find.text('Test Anime').last);
     await tester.pumpAndSettle();
     expect(find.text('Anime details'), findsOneWidget);
-    expect(find.text('Test synopsis'), findsOneWidget);
     expect(find.textContaining('Next episode in'), findsOneWidget);
+    // The synopsis sits below the fold on the test screen.
+    await tester.drag(find.byType(ListView).last, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(find.text('Test synopsis'), findsOneWidget);
   });
 
   testWidgets('app shell shows Yoru tabs and searchable settings', (

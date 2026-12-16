@@ -14,12 +14,86 @@ import 'package:yoru/data/local_library.dart';
 import 'package:yoru/data/cover_store.dart';
 import 'package:yoru/data/local_library_scanner.dart';
 import 'package:yoru/data/subtitle_renderer_config.dart';
+import 'package:yoru/data/anilist_client.dart';
 import 'package:yoru/main.dart';
 import 'package:yoru/models/app_settings.dart';
 import 'package:yoru/widgets/miuix_navigation_bar.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'AniList client parses anime fields and caches GraphQL responses',
+    () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      int requests = 0;
+      final AniListClient client = AniListClient(
+        preferences: prefs,
+        transport: (String query, Map<String, Object?> variables) async {
+          requests++;
+          expect(query, contains('isAdult: false'));
+          return const GraphQlResponse(200, '''{"data":{"Page":{"media":[{
+          "id":42,"title":{"romaji":"Test Anime","english":"Test Anime","native":"試験"},
+          "coverImage":{"large":"cover.jpg"},"bannerImage":"banner.jpg",
+          "description":"About","averageScore":87,"genres":["Action"],
+          "status":"RELEASING","format":"TV","season":"FALL","seasonYear":2026,
+          "episodes":12,"duration":24,"studios":{"nodes":[{"name":"Studio"}]},
+          "nextAiringEpisode":{"timeUntilAiring":3600,"episode":4},"streamingEpisodes":[]
+        }]}}}''');
+        },
+      );
+      final List<AniListAnime> first = await client.fetchHome('trending');
+      final List<AniListAnime> cached = await client.fetchHome('trending');
+      expect(requests, 1);
+      expect(first.single.id, 42);
+      expect(first.single.title, 'Test Anime');
+      expect(first.single.score, 87);
+      expect(first.single.genres, <String>['Action']);
+      expect(first.single.nextAiringEpisode, 3600);
+      expect(cached.single.coverImage, 'cover.jpg');
+    },
+  );
+
+  test(
+    'AniList client applies search filters and retries rate limits',
+    () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      int requests = 0;
+      final List<Duration> waits = <Duration>[];
+      final AniListClient client = AniListClient(
+        preferences: prefs,
+        wait: (Duration duration) async => waits.add(duration),
+        transport: (String query, Map<String, Object?> variables) async {
+          requests++;
+          expect(query, contains(r'seasonYear: $year'));
+          expect(variables, containsPair('genre', 'Action'));
+          expect(variables, containsPair('season', 'FALL'));
+          expect(variables, containsPair('year', 2026));
+          if (requests == 1) {
+            return const GraphQlResponse(
+              429,
+              '',
+              headers: <String, String>{'retry-after': '3'},
+            );
+          }
+          return const GraphQlResponse(
+            200,
+            '{"data":{"Page":{"pageInfo":{"hasNextPage":true},"media":[]}}}',
+          );
+        },
+      );
+      final AniListPage page = await client.search(
+        genre: 'Action',
+        season: 'FALL',
+        year: 2026,
+      );
+      expect(requests, 2);
+      expect(waits, <Duration>[const Duration(seconds: 3)]);
+      expect(page.hasNextPage, isTrue);
+    },
+  );
 
   test('AppSettings round-trips and uses OpenRecorder defaults', () {
     final AppSettings defaults = AppSettings.defaults();

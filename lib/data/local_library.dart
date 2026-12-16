@@ -184,6 +184,38 @@ List<LocalSeries> groupLocalEpisodes(Iterable<LocalEpisode> episodes) {
   return result;
 }
 
+LocalEpisode? nextEpisodeInSeries(
+  Iterable<LocalEpisode> episodes,
+  String currentSourceUri,
+) {
+  final LocalEpisode? current = episodes
+      .where((LocalEpisode episode) => episode.sourceUri == currentSourceUri)
+      .firstOrNull;
+  if (current == null || current.episodeNumber == null) return null;
+
+  final List<LocalEpisode> ordered =
+      episodes
+          .where(
+            (LocalEpisode episode) =>
+                episode.seriesId == current.seriesId &&
+                episode.episodeNumber != null,
+          )
+          .toList()
+        ..sort((LocalEpisode a, LocalEpisode b) {
+          final int season = (a.seasonNumber ?? 1).compareTo(
+            b.seasonNumber ?? 1,
+          );
+          if (season != 0) return season;
+          final int episode = a.episodeNumber!.compareTo(b.episodeNumber!);
+          if (episode != 0) return episode;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
+  final int index = ordered.indexWhere(
+    (LocalEpisode episode) => episode.sourceUri == currentSourceUri,
+  );
+  return index >= 0 && index + 1 < ordered.length ? ordered[index + 1] : null;
+}
+
 class LocalLibraryStore {
   static const String _foldersKey = 'yoru_library_folders_v1';
   static const String _episodesKey = 'yoru_library_episodes_v1';

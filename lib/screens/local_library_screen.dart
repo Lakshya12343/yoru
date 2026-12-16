@@ -167,7 +167,7 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
     await _loadLibrary();
   }
 
-  Future<void> _playEpisode(LocalEpisode episode) async {
+  Future<void> _playEpisode(LocalEpisode episode, LocalSeries series) async {
     final YoruAudioHandler? handler = widget.audioHandler;
     if (handler == null) return;
     try {
@@ -190,6 +190,8 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
             settings: widget.settings,
             audioHandler: handler,
             externalSubtitlePaths: subtitles,
+            localSeriesEpisodes: series.episodes,
+            localSourceUri: episode.sourceUri,
           ),
         ),
       );
@@ -541,7 +543,7 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
                 : const Icon(Icons.play_arrow),
             onTap: widget.audioHandler == null
                 ? null
-                : () => _playEpisode(episode),
+                : () => _playEpisode(episode, item),
           ),
         ),
     ],

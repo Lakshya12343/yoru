@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'local_library.dart';
+
 class EpisodeMarkers {
   const EpisodeMarkers({
     this.introStart = Duration.zero,
@@ -142,8 +144,25 @@ Future<List<String>> findSiblingEpisodes(String path) async {
       files.add(entry.path);
     }
   }
-  files.sort(_naturalCompare);
-  return files.contains(path) ? files : <String>[path, ...files];
+  if (!files.contains(path)) files.add(path);
+  final ParsedEpisodeName current = parseEpisodeFilename(path);
+  if (current.episodeNumber == null || current.seriesTitle.isEmpty) {
+    return <String>[path];
+  }
+  final String title = normalizeLibraryTitle(current.seriesTitle);
+  final List<String> sameSeries = files.where((String candidate) {
+    final ParsedEpisodeName parsed = parseEpisodeFilename(candidate);
+    return parsed.episodeNumber != null &&
+        normalizeLibraryTitle(parsed.seriesTitle) == title &&
+        parsed.seasonNumber == current.seasonNumber;
+  }).toList();
+  sameSeries.sort((String left, String right) {
+    final ParsedEpisodeName a = parseEpisodeFilename(left);
+    final ParsedEpisodeName b = parseEpisodeFilename(right);
+    final int episode = a.episodeNumber!.compareTo(b.episodeNumber!);
+    return episode != 0 ? episode : _naturalCompare(left, right);
+  });
+  return sameSeries;
 }
 
 int _naturalCompare(String left, String right) {

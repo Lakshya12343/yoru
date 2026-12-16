@@ -14,6 +14,8 @@ import 'package:volume_controller/volume_controller.dart';
 
 import '../data/recent_videos_store.dart';
 import '../data/playback_continuity.dart';
+import '../data/local_library.dart';
+import '../data/local_library_scanner.dart';
 import '../data/subtitle_renderer_config.dart';
 import '../data/settings_controller.dart';
 import '../data/yoru_audio_handler.dart';
@@ -184,11 +186,15 @@ class LocalPlayerScreen extends StatefulWidget {
     required this.settings,
     required this.audioHandler,
     this.externalSubtitlePaths = const <String>[],
+    this.localSeriesEpisodes = const <LocalEpisode>[],
+    this.localSourceUri,
   });
   final String path;
   final SettingsController settings;
   final YoruAudioHandler audioHandler;
   final List<String> externalSubtitlePaths;
+  final List<LocalEpisode> localSeriesEpisodes;
+  final String? localSourceUri;
 
   @override
   State<LocalPlayerScreen> createState() => _LocalPlayerScreenState();
@@ -222,8 +228,10 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   Timer? _hideTimer;
   Timer? _autoplayTimer;
   final PlaybackContinuityStore _continuity = const PlaybackContinuityStore();
+  final LocalLibraryScanner _libraryScanner = LocalLibraryScanner();
   final Map<String, StreamSubscription<dynamic>> _subscriptions = {};
   List<SubtitleTrack> _externalSubtitleTracks = <SubtitleTrack>[];
+  String? _currentLibrarySourceUri;
 
   PlayerSettings get _settings => widget.settings.player;
 
@@ -231,6 +239,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   void initState() {
     super.initState();
     _currentPath = widget.path;
+    _currentLibrarySourceUri = widget.localSourceUri;
     WidgetsBinding.instance.addObserver(this);
     _pipChannel.setMethodCallHandler((MethodCall call) async {
       if (call.method == 'pipChanged' && mounted) {
@@ -276,7 +285,9 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   }
 
   Future<void> _initializePlayback() async {
-    _episodes = await findSiblingEpisodes(_currentPath);
+    _episodes = widget.localSeriesEpisodes.isEmpty
+        ? await findSiblingEpisodes(_currentPath)
+        : <String>[_currentPath];
     _markers = await _continuity.loadMarkers(_currentPath);
     _watched = await _continuity.isWatched(_currentPath);
     final Duration resumeAt = await _continuity.loadPosition(_currentPath);
@@ -377,6 +388,13 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   }
 
   String? get _nextEpisodePath {
+    final String? sourceUri = _currentLibrarySourceUri;
+    if (sourceUri != null) {
+      return nextEpisodeInSeries(
+        widget.localSeriesEpisodes,
+        sourceUri,
+      )?.sourceUri;
+    }
     final int current = _episodes.indexOf(_currentPath);
     return current >= 0 && current + 1 < _episodes.length
         ? _episodes[current + 1]
@@ -413,16 +431,51 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   }
 
   Future<void> _startNextEpisode() async {
-    final String? next = _nextEpisodePath;
-    if (next == null) return;
+    final String? nextUri = _nextEpisodePath;
+    if (nextUri == null) return;
+    final LocalEpisode? localNext = _currentLibrarySourceUri == null
+        ? null
+        : widget.localSeriesEpisodes
+              .where((LocalEpisode episode) => episode.sourceUri == nextUri)
+              .firstOrNull;
+    String next = nextUri;
+    if (localNext != null) {
+      next = await _libraryScanner.materialize(
+        localNext.sourceUri,
+        localNext.name,
+      );
+    }
     _cancelAutoplayCountdown();
     await _savePosition(_player.state.position);
     _currentPath = next;
+    if (localNext != null) _currentLibrarySourceUri = localNext.sourceUri;
     _lastSavedSecond = -1;
     _markers = await _continuity.loadMarkers(next);
     _watched = await _continuity.isWatched(next);
     final Duration resumeAt = await _continuity.loadPosition(next);
     await widget.audioHandler.openFile(next, startAt: resumeAt);
+    if (localNext != null) {
+      final List<String> subtitlePaths = <String>[];
+      for (final String uri in localNext.subtitleUris) {
+        subtitlePaths.add(
+          await _libraryScanner.materialize(
+            uri,
+            Uri.parse(uri).pathSegments.last,
+          ),
+        );
+      }
+      _externalSubtitleTracks = subtitlePaths
+          .map(
+            (String path) => SubtitleTrack.uri(
+              Uri.file(path).toString(),
+              title: File(path).uri.pathSegments.last,
+            ),
+          )
+          .toList();
+      if (_externalSubtitleTracks.isNotEmpty) {
+        await _player.setSubtitleTrack(_externalSubtitleTracks.first);
+      }
+    }
     await _applySubtitleSettings();
     if (mounted) setState(() {});
   }

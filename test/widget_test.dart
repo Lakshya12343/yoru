@@ -200,33 +200,79 @@ void main() {
     );
   });
 
-  test('sibling episodes are naturally sorted for autoplay', () async {
-    final Directory directory = await Directory.systemTemp.createTemp(
-      'yoru-episodes-',
-    );
-    try {
-      for (final String name in <String>[
-        'Show Episode 10.mkv',
-        'Show Episode 2.mkv',
-        'Show Episode 1.mkv',
-      ]) {
-        await File('${directory.path}/$name').create();
+  test(
+    'sibling episode sequence excludes other series and subtitle sidecars',
+    () async {
+      final Directory directory = await Directory.systemTemp.createTemp(
+        'yoru-episodes-',
+      );
+      try {
+        for (final String name in <String>[
+          'Sintel - 02.mp4',
+          'Sintel - 10.mp4',
+          'Big Buck Bunny - 01.mp4',
+          'Sintel - 01.mp4',
+          'Sintel - 01.srt',
+        ]) {
+          await File('${directory.path}/$name').create();
+        }
+        final List<String> episodes = await findSiblingEpisodes(
+          '${directory.path}/Sintel - 01.mp4',
+        );
+        expect(
+          episodes.map((String path) => File(path).uri.pathSegments.last),
+          <String>['Sintel - 01.mp4', 'Sintel - 02.mp4', 'Sintel - 10.mp4'],
+        );
+        final List<String> bunny = await findSiblingEpisodes(
+          '${directory.path}/Big Buck Bunny - 01.mp4',
+        );
+        expect(bunny, <String>['${directory.path}/Big Buck Bunny - 01.mp4']);
+      } finally {
+        await directory.delete(recursive: true);
       }
-      final List<String> episodes = await findSiblingEpisodes(
-        '${directory.path}/Show Episode 2.mkv',
+    },
+  );
+
+  test(
+    'library next episode stays in its series and follows episode number',
+    () async {
+      final Directory directory = await Directory.systemTemp.createTemp(
+        'yoru-library-next-',
       );
-      expect(
-        episodes.map((String path) => File(path).uri.pathSegments.last),
-        <String>[
-          'Show Episode 1.mkv',
-          'Show Episode 2.mkv',
-          'Show Episode 10.mkv',
-        ],
-      );
-    } finally {
-      await directory.delete(recursive: true);
-    }
-  });
+      try {
+        await File('${directory.path}/Sintel - 02.mp4').create();
+        await File('${directory.path}/Sintel - 10.mp4').create();
+        await File('${directory.path}/Big Buck Bunny - 01.mp4').create();
+        await File('${directory.path}/Sintel - 01.mp4').create();
+        await File('${directory.path}/Sintel - 01.srt').create();
+        final List<LocalEpisode> episodes = await LocalLibraryScanner().scan(
+          directory.uri,
+        );
+        final LocalEpisode sintelOne = episodes.singleWhere(
+          (LocalEpisode episode) => episode.name == 'Sintel - 01.mp4',
+        );
+        expect(sintelOne.subtitleUris, hasLength(1));
+        expect(
+          nextEpisodeInSeries(episodes, sintelOne.sourceUri)?.name,
+          'Sintel - 02.mp4',
+        );
+        final LocalEpisode sintelTwo = episodes.singleWhere(
+          (LocalEpisode episode) => episode.name == 'Sintel - 02.mp4',
+        );
+        expect(
+          nextEpisodeInSeries(episodes, sintelTwo.sourceUri)?.name,
+          'Sintel - 10.mp4',
+        );
+
+        final LocalEpisode bunny = episodes.singleWhere(
+          (LocalEpisode episode) => episode.seriesTitle == 'Big Buck Bunny',
+        );
+        expect(nextEpisodeInSeries(episodes, bunny.sourceUri), isNull);
+      } finally {
+        await directory.delete(recursive: true);
+      }
+    },
+  );
 
   test('watched threshold uses the configured percentage', () {
     const Duration duration = Duration(minutes: 24);

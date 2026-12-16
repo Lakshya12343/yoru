@@ -24,7 +24,173 @@ import 'anilist_screens.dart';
 import '../models/app_settings.dart';
 import '../models/yoru_theme_tokens.dart';
 import '../widgets/miuix_components.dart';
+import '../widgets/miuix_motion.dart' show MiuixPressable;
 import '../widgets/miuix_top_app_bar.dart';
+
+class InAppMiniPlayerController extends ChangeNotifier {
+  InAppMiniPlayerController._();
+  static final InAppMiniPlayerController instance =
+      InAppMiniPlayerController._();
+  String? path;
+  SettingsController? settings;
+  YoruAudioHandler? audioHandler;
+  List<LocalEpisode> localSeriesEpisodes = const <LocalEpisode>[];
+  String? localSourceUri;
+  List<String> subtitlePaths = const <String>[];
+  bool get isVisible =>
+      path != null && settings != null && audioHandler != null;
+  bool owns(String value) => isVisible && path == value;
+  void show(
+    String value,
+    SettingsController appSettings,
+    YoruAudioHandler audio, {
+    List<LocalEpisode> episodes = const <LocalEpisode>[],
+    String? sourceUri,
+    List<String> subtitles = const <String>[],
+  }) {
+    path = value;
+    settings = appSettings;
+    audioHandler = audio;
+    localSeriesEpisodes = episodes;
+    localSourceUri = sourceUri;
+    subtitlePaths = subtitles;
+    notifyListeners();
+  }
+
+  void clear() {
+    path = null;
+    settings = null;
+    audioHandler = null;
+    localSeriesEpisodes = const <LocalEpisode>[];
+    localSourceUri = null;
+    subtitlePaths = const <String>[];
+    notifyListeners();
+  }
+}
+
+class InAppMiniPlayerCard extends StatefulWidget {
+  const InAppMiniPlayerCard({super.key, required this.controller});
+  final InAppMiniPlayerController controller;
+
+  @override
+  State<InAppMiniPlayerCard> createState() => _InAppMiniPlayerCardState();
+}
+
+class _InAppMiniPlayerCardState extends State<InAppMiniPlayerCard> {
+  final PlaybackContinuityStore _continuity = const PlaybackContinuityStore();
+  StreamSubscription<Duration>? _positionSubscription;
+  int _lastSavedSecond = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    final YoruAudioHandler? audio = widget.controller.audioHandler;
+    if (audio != null) {
+      _positionSubscription = audio.player.stream.position.listen(
+        _savePosition,
+      );
+    }
+  }
+
+  Future<void> _savePosition(Duration position) async {
+    final String? path = widget.controller.path;
+    if (path == null || _lastSavedSecond == position.inSeconds) return;
+    _lastSavedSecond = position.inSeconds;
+    final YoruAudioHandler? audio = widget.controller.audioHandler;
+    final SettingsController? settings = widget.controller.settings;
+    if (audio == null || settings == null) return;
+    final Duration duration = audio.player.state.duration;
+    final String? sourceUri = widget.controller.localSourceUri;
+    if (reachedWatchedThreshold(
+      position: position,
+      duration: duration,
+      thresholdPercent: settings.player.watchedThresholdPercent,
+    )) {
+      await _continuity.setEpisodeWatched(path, true);
+      await _continuity.clearPosition(path);
+      if (sourceUri != null) {
+        await _continuity.setEpisodeWatched(sourceUri, true);
+        await _continuity.clearPosition(sourceUri);
+      }
+      return;
+    }
+    await _continuity.savePosition(path, position);
+    if (sourceUri != null) await _continuity.savePosition(sourceUri, position);
+  }
+
+  @override
+  void dispose() {
+    _positionSubscription?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String? path = widget.controller.path;
+    final SettingsController? settings = widget.controller.settings;
+    final YoruAudioHandler? audio = widget.controller.audioHandler;
+    if (path == null || settings == null || audio == null) {
+      return const SizedBox.shrink();
+    }
+    return MiuixCard(
+      margin: EdgeInsets.zero,
+      insideMargin: const EdgeInsets.all(8),
+      child: Row(
+        children: <Widget>[
+          SizedBox(
+            width: 112,
+            height: 64,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Video(
+                controller: audio.videoController,
+                controls: (_) => const SizedBox.shrink(),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: MiuixPressable(
+              onTap: () {
+                final List<LocalEpisode> episodes =
+                    widget.controller.localSeriesEpisodes;
+                final String? sourceUri = widget.controller.localSourceUri;
+                final List<String> subtitles = widget.controller.subtitlePaths;
+                widget.controller.clear();
+                Navigator.of(context).push<void>(
+                  MiuixSubpageRoute<void>(
+                    builder: (_) => LocalPlayerScreen(
+                      path: path,
+                      settings: settings,
+                      audioHandler: audio,
+                      externalSubtitlePaths: subtitles,
+                      localSeriesEpisodes: episodes,
+                      localSourceUri: sourceUri,
+                    ),
+                  ),
+                );
+              },
+              child: Text(
+                File(path).uri.pathSegments.last,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Close mini player',
+            onPressed: () async {
+              await _savePosition(audio.player.state.position);
+              await audio.pause();
+              widget.controller.clear();
+            },
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class LocalPlayerHome extends StatefulWidget {
   const LocalPlayerHome({
@@ -75,13 +241,12 @@ class _LocalPlayerHomeState extends State<LocalPlayerHome> {
       _recent.insert(0, path);
     });
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+      MiuixSubpageRoute<void>(
         builder: (_) => LocalPlayerScreen(
           path: path,
           settings: widget.settings,
           audioHandler: widget.audioHandler!,
         ),
-        fullscreenDialog: true,
       ),
     );
     await _loadRecent();
@@ -237,6 +402,9 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   bool _showSkipOutro = false;
   bool _watched = false;
   bool _inPip = false;
+  bool _allowRoutePop = false;
+  bool _minimizeOnPop = false;
+  bool _pausedForAppBackground = false;
   int? _autoplayRemaining;
   Timer? _hideTimer;
   Timer? _autoplayTimer;
@@ -289,11 +457,19 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _setImmersiveMode();
+    if (state == AppLifecycleState.resumed) {
+      _setImmersiveMode();
+      if (_pausedForAppBackground) {
+        _pausedForAppBackground = false;
+        widget.audioHandler.play();
+      }
+    }
     if (state == AppLifecycleState.paused &&
-        !_settings.backgroundAudio &&
+        !_settings.systemPipEnabled &&
         !_inPip) {
-      widget.audioHandler.pause();
+      _pausedForAppBackground = _player.state.playing;
+      if (_pausedForAppBackground) widget.audioHandler.pause();
+      _savePosition(_player.state.position);
     }
   }
 
@@ -322,7 +498,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
     }
     await _applySubtitleSettings();
     await _pipChannel.invokeMethod<bool>('setEnabled', <String, Object>{
-      'enabled': true,
+      'enabled': _settings.systemPipEnabled,
     });
     _positionSubscription = _player.stream.position.listen(_handlePosition);
     _subscriptions['playing'] = _player.stream.completed.listen((bool done) {
@@ -514,7 +690,9 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
     for (final StreamSubscription<dynamic> sub in _subscriptions.values) {
       sub.cancel();
     }
-    widget.audioHandler.pause();
+    if (!InAppMiniPlayerController.instance.owns(_currentPath)) {
+      widget.audioHandler.pause();
+    }
     _pipChannel.setMethodCallHandler(null);
     _pipChannel.invokeMethod<void>('setEnabled', <String, Object>{
       'enabled': false,
@@ -961,6 +1139,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   );
 
   Future<void> _enterPip() async {
+    if (!_settings.systemPipEnabled) return;
     try {
       final bool entered =
           await _pipChannel.invokeMethod<bool>('enter') ?? false;
@@ -970,6 +1149,23 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
     } on PlatformException catch (error) {
       _showError(error.message ?? 'Picture-in-picture is unavailable.');
     }
+  }
+
+  void _minimizeAndPop() {
+    if (_minimizeOnPop) return;
+    _minimizeOnPop = true;
+    InAppMiniPlayerController.instance.show(
+      _currentPath,
+      widget.settings,
+      widget.audioHandler,
+      episodes: widget.localSeriesEpisodes,
+      sourceUri: _currentLibrarySourceUri,
+      subtitles: widget.externalSubtitlePaths,
+    );
+    setState(() => _allowRoutePop = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop();
+    });
   }
 
   Future<void> _capture() async {
@@ -1064,358 +1260,446 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
   @override
   Widget build(BuildContext context) {
     final Size size = MediaQuery.sizeOf(context);
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          Center(
-            child: Transform.scale(
-              scale: _zoom,
-              child: Video(
-                controller: _video,
-                fit: _fit,
-                subtitleViewConfiguration: SubtitleRendererConfig.flutterView(
-                  _settings,
-                  viewportHeight: size.height,
-                ),
-                controls: (_) => const SizedBox.shrink(),
-              ),
-            ),
-          ),
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _toggleControls,
-              onDoubleTapDown: (d) => _dragStartX = d.localPosition.dx,
-              onDoubleTap: () {
-                if (_locked || !_settings.doubleTapSeekEnabled) return;
-                _seekBy(
-                  _dragStartX < size.width / 2
-                      ? -_settings.seekLengthSeconds
-                      : _settings.seekLengthSeconds,
-                );
-              },
-              onLongPressStart: (_) async {
-                if (_settings.holdSpeedEnabled && !_locked) {
-                  _fast = true;
-                  await _player.setRate(_settings.holdSpeed);
-                  if (mounted) setState(() {});
-                }
-              },
-              onLongPressEnd: (_) async {
-                if (_fast) {
-                  _fast = false;
-                  await _player.setRate(1);
-                  if (mounted) setState(() {});
-                }
-              },
-              onScaleStart: _onGestureStart,
-              onScaleUpdate: (d) => _onGestureUpdate(d, size),
-              onScaleEnd: _onGestureEnd,
-              child: const SizedBox.expand(),
-            ),
-          ),
-          StreamBuilder<String>(
-            stream: _player.stream.error,
-            builder: (BuildContext context, AsyncSnapshot<String> snapshot) {
-              if (!snapshot.hasData || snapshot.data!.isEmpty) {
-                return const SizedBox.shrink();
-              }
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(
-                    'Unable to play this file.\n${snapshot.data}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                ),
-              );
-            },
-          ),
-          if (_controlsVisible && !_locked) ...<Widget>[
-            _gradient(Alignment.topCenter, Alignment.bottomCenter),
-            _gradient(Alignment.bottomCenter, Alignment.topCenter),
-            SafeArea(
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: Row(
-                  children: <Widget>[
-                    IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.arrow_back, color: Colors.white),
-                    ),
-                    Expanded(
-                      child: Text(
-                        File(_currentPath).uri.pathSegments.last,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white),
+    return PopScope(
+      canPop: _allowRoutePop,
+      onPopInvokedWithResult: (bool didPop, Object? result) {
+        if (!didPop) _minimizeAndPop();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Column(
+          children: <Widget>[
+            Expanded(
+              flex: 3,
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  Center(
+                    child: Transform.scale(
+                      scale: _zoom,
+                      child: Video(
+                        controller: _video,
+                        fit: _fit,
+                        subtitleViewConfiguration:
+                            SubtitleRendererConfig.flutterView(
+                              _settings,
+                              viewportHeight: size.height,
+                            ),
+                        controls: (_) => const SizedBox.shrink(),
                       ),
                     ),
-                    PopupMenuButton<double>(
-                      tooltip: 'Playback speed',
-                      icon: const Icon(Icons.speed, color: Colors.white),
-                      onSelected: _player.setRate,
-                      itemBuilder: (_) => <PopupMenuEntry<double>>[
-                        for (final double v in <double>[
-                          .5,
-                          .75,
-                          1,
-                          1.25,
-                          1.5,
-                          1.75,
-                          2,
-                        ])
-                          PopupMenuItem<double>(value: v, child: Text('${v}x')),
-                      ],
-                    ),
-                    PopupMenuButton<String>(
-                      tooltip: 'Player options',
-                      icon: const Icon(Icons.more_vert, color: Colors.white),
-                      onSelected: (String value) {
-                        switch (value) {
-                          case 'audio':
-                            _showAudioTracks();
-                          case 'subtitles':
-                            _showSubtitleTracks();
-                          case 'pip':
-                            _enterPip();
-                          case 'markers':
-                            _editMarkers();
-                          case 'next':
-                            _startNextEpisode();
+                  ),
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _toggleControls,
+                      onDoubleTapDown: (d) => _dragStartX = d.localPosition.dx,
+                      onDoubleTap: () {
+                        if (_locked || !_settings.doubleTapSeekEnabled) return;
+                        _seekBy(
+                          _dragStartX < size.width / 2
+                              ? -_settings.seekLengthSeconds
+                              : _settings.seekLengthSeconds,
+                        );
+                      },
+                      onLongPressStart: (_) async {
+                        if (_settings.holdSpeedEnabled && !_locked) {
+                          _fast = true;
+                          await _player.setRate(_settings.holdSpeed);
+                          if (mounted) setState(() {});
                         }
                       },
-                      itemBuilder: (_) => <PopupMenuEntry<String>>[
-                        const PopupMenuItem(
-                          value: 'audio',
-                          child: Text('Audio tracks'),
-                        ),
-                        const PopupMenuItem(
-                          value: 'subtitles',
-                          child: Text('Subtitles'),
-                        ),
-                        const PopupMenuItem(
-                          value: 'pip',
-                          child: Text('Picture in picture'),
-                        ),
-                        const PopupMenuItem(
-                          value: 'markers',
-                          child: Text('Edit series skip markers'),
-                        ),
-                        if (_nextEpisodePath != null)
-                          const PopupMenuItem(
-                            value: 'next',
-                            child: Text('Play next episode'),
-                          ),
-                      ],
-                    ),
-                    IconButton(
-                      tooltip: 'Fit mode',
-                      onPressed: _changeFit,
-                      icon: Icon(
-                        _settings.fitMode == 'contain'
-                            ? Icons.fit_screen
-                            : _settings.fitMode == 'cover'
-                            ? Icons.crop
-                            : Icons.aspect_ratio,
-                        color: Colors.white,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Lock screen',
-                      onPressed: () => setState(() => _locked = true),
-                      icon: const Icon(Icons.lock_outline, color: Colors.white),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            Center(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  IconButton(
-                    iconSize: 42,
-                    color: Colors.white,
-                    onPressed: () => _seekBy(-_settings.seekLengthSeconds),
-                    icon: const Icon(Icons.replay_10),
-                  ),
-                  IconButton(
-                    iconSize: 62,
-                    color: Colors.white,
-                    onPressed: _player.playOrPause,
-                    icon: StreamBuilder<bool>(
-                      stream: _player.stream.playing,
-                      initialData: _player.state.playing,
-                      builder: (_, s) => Icon(
-                        s.data == true
-                            ? Icons.pause_circle_filled
-                            : Icons.play_circle_fill,
-                      ),
+                      onLongPressEnd: (_) async {
+                        if (_fast) {
+                          _fast = false;
+                          await _player.setRate(1);
+                          if (mounted) setState(() {});
+                        }
+                      },
+                      onScaleStart: _onGestureStart,
+                      onScaleUpdate: (d) => _onGestureUpdate(d, size),
+                      onScaleEnd: _onGestureEnd,
+                      child: const SizedBox.expand(),
                     ),
                   ),
-                  IconButton(
-                    iconSize: 42,
-                    color: Colors.white,
-                    onPressed: () => _seekBy(_settings.seekLengthSeconds),
-                    icon: const Icon(Icons.forward_10),
-                  ),
-                ],
-              ),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                  child: StreamBuilder<Duration>(
-                    stream: _player.stream.position,
-                    initialData: _player.state.position,
-                    builder: (_, ps) => StreamBuilder<Duration>(
-                      stream: _player.stream.duration,
-                      initialData: _player.state.duration,
-                      builder: (_, ds) {
-                        final Duration position = _scrubbing
-                            ? _previewPosition
-                            : ps.data ?? Duration.zero;
-                        final Duration duration = ds.data ?? Duration.zero;
-                        return Row(
-                          children: <Widget>[
-                            Text(
-                              _time(position),
-                              style: const TextStyle(color: Colors.white),
-                            ),
-                            Expanded(
-                              child: Slider(
-                                value: duration.inMilliseconds == 0
-                                    ? 0
-                                    : (position.inMilliseconds /
-                                              duration.inMilliseconds)
-                                          .clamp(0, 1),
-                                onChanged: (v) => setState(() {
-                                  _scrubbing = true;
-                                  _previewPosition = Duration(
-                                    milliseconds: (duration.inMilliseconds * v)
-                                        .round(),
-                                  );
-                                }),
-                                onChangeEnd: (v) {
-                                  _player.seek(
-                                    Duration(
-                                      milliseconds:
-                                          (duration.inMilliseconds * v).round(),
-                                    ),
-                                  );
-                                  setState(() => _scrubbing = false);
-                                },
+                  StreamBuilder<String>(
+                    stream: _player.stream.error,
+                    builder:
+                        (BuildContext context, AsyncSnapshot<String> snapshot) {
+                          if (!snapshot.hasData || snapshot.data!.isEmpty) {
+                            return const SizedBox.shrink();
+                          }
+                          return Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                'Unable to play this file.\n${snapshot.data}',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Colors.white),
                               ),
                             ),
-                            Text(
-                              _time(duration),
-                              style: const TextStyle(color: Colors.white),
+                          );
+                        },
+                  ),
+                  if (_controlsVisible && !_locked) ...<Widget>[
+                    _gradient(Alignment.topCenter, Alignment.bottomCenter),
+                    _gradient(Alignment.bottomCenter, Alignment.topCenter),
+                    SafeArea(
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: Row(
+                          children: <Widget>[
+                            IconButton(
+                              onPressed: _minimizeAndPop,
+                              icon: const Icon(
+                                Icons.arrow_back,
+                                color: Colors.white,
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                File(_currentPath).uri.pathSegments.last,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ),
+                            PopupMenuButton<double>(
+                              tooltip: 'Playback speed',
+                              icon: const Icon(
+                                Icons.speed,
+                                color: Colors.white,
+                              ),
+                              onSelected: _player.setRate,
+                              itemBuilder: (_) => <PopupMenuEntry<double>>[
+                                for (final double v in <double>[
+                                  .5,
+                                  .75,
+                                  1,
+                                  1.25,
+                                  1.5,
+                                  1.75,
+                                  2,
+                                ])
+                                  PopupMenuItem<double>(
+                                    value: v,
+                                    child: Text('${v}x'),
+                                  ),
+                              ],
+                            ),
+                            PopupMenuButton<String>(
+                              tooltip: 'Player options',
+                              icon: const Icon(
+                                Icons.more_vert,
+                                color: Colors.white,
+                              ),
+                              onSelected: (String value) {
+                                switch (value) {
+                                  case 'audio':
+                                    _showAudioTracks();
+                                  case 'subtitles':
+                                    _showSubtitleTracks();
+                                  case 'pip':
+                                    _enterPip();
+                                  case 'markers':
+                                    _editMarkers();
+                                  case 'next':
+                                    _startNextEpisode();
+                                }
+                              },
+                              itemBuilder: (_) => <PopupMenuEntry<String>>[
+                                const PopupMenuItem(
+                                  value: 'audio',
+                                  child: Text('Audio tracks'),
+                                ),
+                                const PopupMenuItem(
+                                  value: 'subtitles',
+                                  child: Text('Subtitles'),
+                                ),
+                                if (_settings.systemPipEnabled)
+                                  const PopupMenuItem(
+                                    value: 'pip',
+                                    child: Text('Picture in picture'),
+                                  ),
+                                const PopupMenuItem(
+                                  value: 'markers',
+                                  child: Text('Edit series skip markers'),
+                                ),
+                                if (_nextEpisodePath != null)
+                                  const PopupMenuItem(
+                                    value: 'next',
+                                    child: Text('Play next episode'),
+                                  ),
+                              ],
                             ),
                             IconButton(
-                              tooltip: 'Screenshot',
-                              onPressed: _capture,
+                              tooltip: 'Fit mode',
+                              onPressed: _changeFit,
+                              icon: Icon(
+                                _settings.fitMode == 'contain'
+                                    ? Icons.fit_screen
+                                    : _settings.fitMode == 'cover'
+                                    ? Icons.crop
+                                    : Icons.aspect_ratio,
+                                color: Colors.white,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Lock screen',
+                              onPressed: () => setState(() => _locked = true),
                               icon: const Icon(
-                                Icons.photo_camera_outlined,
+                                Icons.lock_outline,
                                 color: Colors.white,
                               ),
                             ),
                           ],
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-          if (!_inPip && !_locked && _showSkipIntro)
-            Positioned(
-              right: 24,
-              bottom: 88,
-              child: FilledButton.icon(
-                onPressed: _skipIntro,
-                icon: const Icon(Icons.fast_forward),
-                label: const Text('Skip intro'),
-              ),
-            ),
-          if (!_inPip && !_locked && _showSkipOutro)
-            Positioned(
-              right: 24,
-              bottom: 88,
-              child: FilledButton.icon(
-                onPressed: _skipOutro,
-                icon: const Icon(Icons.fast_forward),
-                label: const Text('Skip outro'),
-              ),
-            ),
-          if (!_inPip && _autoplayRemaining != null && _nextEpisodePath != null)
-            Positioned(
-              right: 24,
-              bottom: 150,
-              child: Card(
-                color: Colors.black87,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        'Next episode in $_autoplayRemaining',
-                        style: const TextStyle(color: Colors.white),
+                        ),
                       ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
+                    ),
+                    Center(
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
                         children: <Widget>[
-                          TextButton(
-                            onPressed: _startNextEpisode,
-                            child: const Text('Play now'),
+                          IconButton(
+                            iconSize: 42,
+                            color: Colors.white,
+                            onPressed: () =>
+                                _seekBy(-_settings.seekLengthSeconds),
+                            icon: const Icon(Icons.replay_10),
                           ),
-                          TextButton(
-                            onPressed: _cancelAutoplayCountdown,
-                            child: const Text('Cancel'),
+                          IconButton(
+                            iconSize: 62,
+                            color: Colors.white,
+                            onPressed: _player.playOrPause,
+                            icon: StreamBuilder<bool>(
+                              stream: _player.stream.playing,
+                              initialData: _player.state.playing,
+                              builder: (_, s) => Icon(
+                                s.data == true
+                                    ? Icons.pause_circle_filled
+                                    : Icons.play_circle_fill,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            iconSize: 42,
+                            color: Colors.white,
+                            onPressed: () =>
+                                _seekBy(_settings.seekLengthSeconds),
+                            icon: const Icon(Icons.forward_10),
                           ),
                         ],
                       ),
-                    ],
-                  ),
-                ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: SafeArea(
+                        top: false,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                          child: StreamBuilder<Duration>(
+                            stream: _player.stream.position,
+                            initialData: _player.state.position,
+                            builder: (_, ps) => StreamBuilder<Duration>(
+                              stream: _player.stream.duration,
+                              initialData: _player.state.duration,
+                              builder: (_, ds) {
+                                final Duration position = _scrubbing
+                                    ? _previewPosition
+                                    : ps.data ?? Duration.zero;
+                                final Duration duration =
+                                    ds.data ?? Duration.zero;
+                                return Row(
+                                  children: <Widget>[
+                                    Text(
+                                      _time(position),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Slider(
+                                        value: duration.inMilliseconds == 0
+                                            ? 0
+                                            : (position.inMilliseconds /
+                                                      duration.inMilliseconds)
+                                                  .clamp(0, 1),
+                                        onChanged: (v) => setState(() {
+                                          _scrubbing = true;
+                                          _previewPosition = Duration(
+                                            milliseconds:
+                                                (duration.inMilliseconds * v)
+                                                    .round(),
+                                          );
+                                        }),
+                                        onChangeEnd: (v) {
+                                          _player.seek(
+                                            Duration(
+                                              milliseconds:
+                                                  (duration.inMilliseconds * v)
+                                                      .round(),
+                                            ),
+                                          );
+                                          setState(() => _scrubbing = false);
+                                        },
+                                      ),
+                                    ),
+                                    Text(
+                                      _time(duration),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Screenshot',
+                                      onPressed: _capture,
+                                      icon: const Icon(
+                                        Icons.photo_camera_outlined,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (!_inPip && !_locked && _showSkipIntro)
+                    Positioned(
+                      right: 24,
+                      bottom: 88,
+                      child: FilledButton.icon(
+                        onPressed: _skipIntro,
+                        icon: const Icon(Icons.fast_forward),
+                        label: const Text('Skip intro'),
+                      ),
+                    ),
+                  if (!_inPip && !_locked && _showSkipOutro)
+                    Positioned(
+                      right: 24,
+                      bottom: 88,
+                      child: FilledButton.icon(
+                        onPressed: _skipOutro,
+                        icon: const Icon(Icons.fast_forward),
+                        label: const Text('Skip outro'),
+                      ),
+                    ),
+                  if (!_inPip &&
+                      _autoplayRemaining != null &&
+                      _nextEpisodePath != null)
+                    Positioned(
+                      right: 24,
+                      bottom: 150,
+                      child: Card(
+                        color: Colors.black87,
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                'Next episode in $_autoplayRemaining',
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  TextButton(
+                                    onPressed: _startNextEpisode,
+                                    child: const Text('Play now'),
+                                  ),
+                                  TextButton(
+                                    onPressed: _cancelAutoplayCountdown,
+                                    child: const Text('Cancel'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_locked)
+                    Center(
+                      child: IconButton.filledTonal(
+                        tooltip: 'Unlock screen',
+                        onPressed: () => setState(() => _locked = false),
+                        icon: const Icon(Icons.lock_open),
+                      ),
+                    ),
+                  if (_fast)
+                    const Align(
+                      alignment: Alignment.topCenter,
+                      child: SafeArea(
+                        child: Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Text(
+                            '2× speed',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
-          if (_locked)
-            Center(
-              child: IconButton.filledTonal(
-                tooltip: 'Unlock screen',
-                onPressed: () => setState(() => _locked = false),
-                icon: const Icon(Icons.lock_open),
-              ),
-            ),
-          if (_fast)
-            const Align(
-              alignment: Alignment.topCenter,
-              child: SafeArea(
-                child: Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text(
-                    '2× speed',
-                    style: TextStyle(
+            Expanded(
+              flex: 2,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+                children: <Widget>[
+                  Text(
+                    File(_currentPath).uri.pathSegments.last,
+                    style: const TextStyle(
                       color: Colors.white,
-                      fontWeight: FontWeight.bold,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                ),
+                  if (_nextEpisodePath != null) ...<Widget>[
+                    const SizedBox(height: 24),
+                    MiuixSmallTitle(
+                      'Up Next',
+                      textColor: Colors.white70,
+                      margin: EdgeInsets.zero,
+                    ),
+                    MiuixCard(
+                      margin: EdgeInsets.zero,
+                      insideMargin: const EdgeInsets.all(14),
+                      child: MiuixPressable(
+                        onTap: _startNextEpisode,
+                        child: Row(
+                          children: <Widget>[
+                            const Icon(Icons.play_circle_outline, size: 38),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Text(
+                                File(_nextEpisodePath!).uri.pathSegments.last,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const Icon(Icons.chevron_right),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-        ],
+          ],
+        ),
       ),
     );
   }

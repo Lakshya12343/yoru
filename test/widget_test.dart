@@ -321,6 +321,14 @@ void main() {
     },
   );
 
+  test('system PiP is opt-in and persists across settings reloads', () {
+    expect(const PlayerSettings().systemPipEnabled, isFalse);
+    final PlayerSettings restored = PlayerSettings.fromJson(
+      const PlayerSettings(systemPipEnabled: true).toJson(),
+    );
+    expect(restored.systemPipEnabled, isTrue);
+  });
+
   test('subtitle settings map to Flutter overlay and libmpv properties', () {
     const PlayerSettings settings = PlayerSettings(
       subtitleFont: 'serif',

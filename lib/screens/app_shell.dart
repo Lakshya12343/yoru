@@ -107,10 +107,26 @@ class _AppShellState extends State<AppShell> {
     }).toList();
 
     return Scaffold(
-      body: PageView(
-        controller: _pageController,
-        physics: const NeverScrollableScrollPhysics(),
-        children: pages,
+      body: AnimatedBuilder(
+        animation: InAppMiniPlayerController.instance,
+        builder: (BuildContext context, _) => Stack(
+          children: <Widget>[
+            PageView(
+              controller: _pageController,
+              physics: const NeverScrollableScrollPhysics(),
+              children: pages,
+            ),
+            if (InAppMiniPlayerController.instance.isVisible)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 12,
+                child: InAppMiniPlayerCard(
+                  controller: InAppMiniPlayerController.instance,
+                ),
+              ),
+          ],
+        ),
       ),
       bottomNavigationBar: widget.settings.appearance.floatingBottomBar
           ? MiuixFloatingNavigationBar(
@@ -359,6 +375,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
           value: widget.settings.player.backgroundAudio,
           onChanged: (bool value) => widget.settings.updatePlayer(
             (PlayerSettings p) => p.copyWith(backgroundAudio: value),
+          ),
+        ),
+      ),
+      _SettingEntry(
+        'System picture-in-picture',
+        'Player',
+        'Allow Android PiP when leaving the player',
+        Switch.adaptive(
+          value: widget.settings.player.systemPipEnabled,
+          onChanged: (bool value) => widget.settings.updatePlayer(
+            (PlayerSettings p) => p.copyWith(systemPipEnabled: value),
           ),
         ),
       ),

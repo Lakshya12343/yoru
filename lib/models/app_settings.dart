@@ -358,6 +358,7 @@ class PlayerSettings {
     this.autoplayCountdownSeconds = 5,
     this.watchedThresholdPercent = 90,
     this.backgroundAudio = true,
+    this.systemPipEnabled = false,
     this.subtitleFont = 'sans-serif',
     this.subtitleSize = 44.0,
     this.subtitleColorArgb = 0xFFFFFFFF,
@@ -394,6 +395,7 @@ class PlayerSettings {
   final int autoplayCountdownSeconds;
   final int watchedThresholdPercent;
   final bool backgroundAudio;
+  final bool systemPipEnabled;
   final String subtitleFont;
   final double subtitleSize;
   final int subtitleColorArgb;
@@ -427,6 +429,7 @@ class PlayerSettings {
     int? autoplayCountdownSeconds,
     int? watchedThresholdPercent,
     bool? backgroundAudio,
+    bool? systemPipEnabled,
     String? subtitleFont,
     double? subtitleSize,
     int? subtitleColorArgb,
@@ -473,6 +476,7 @@ class PlayerSettings {
             99,
           ),
       backgroundAudio: backgroundAudio ?? this.backgroundAudio,
+      systemPipEnabled: systemPipEnabled ?? this.systemPipEnabled,
       subtitleFont: subtitleFont ?? this.subtitleFont,
       subtitleSize: (subtitleSize ?? this.subtitleSize).clamp(18.0, 80.0),
       subtitleColorArgb: subtitleColorArgb ?? this.subtitleColorArgb,
@@ -513,6 +517,7 @@ class PlayerSettings {
     'autoplayCountdownSeconds': autoplayCountdownSeconds,
     'watchedThresholdPercent': watchedThresholdPercent,
     'backgroundAudio': backgroundAudio,
+    'systemPipEnabled': systemPipEnabled,
     'subtitleFont': subtitleFont,
     'subtitleSize': subtitleSize,
     'subtitleColorArgb': subtitleColorArgb,
@@ -574,6 +579,7 @@ class PlayerSettings {
                   d.watchedThresholdPercent)
               .clamp(70, 99),
       backgroundAudio: json['backgroundAudio'] as bool? ?? d.backgroundAudio,
+      systemPipEnabled: json['systemPipEnabled'] as bool? ?? d.systemPipEnabled,
       subtitleFont: json['subtitleFont'] as String? ?? d.subtitleFont,
       subtitleSize:
           ((json['subtitleSize'] as num?)?.toDouble() ?? d.subtitleSize).clamp(

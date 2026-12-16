@@ -34,6 +34,7 @@ class AniListAnime {
     required this.id,
     required this.title,
     this.nativeTitle = '',
+    this.alternativeTitles = const [],
     this.coverImage = '',
     this.bannerImage = '',
     this.description = '',
@@ -53,6 +54,7 @@ class AniListAnime {
   final int id;
   final String title;
   final String nativeTitle;
+  final List<String> alternativeTitles;
   final String coverImage;
   final String bannerImage;
   final String description;
@@ -87,6 +89,10 @@ class AniListAnime {
           ? titles['english'] as String
           : (titles['romaji'] as String? ?? 'Untitled'),
       nativeTitle: titles['native'] as String? ?? '',
+      alternativeTitles: <String>[
+        if (titles['romaji'] is String) titles['romaji'] as String,
+        ...(json['synonyms'] as List? ?? const []).whereType<String>(),
+      ],
       coverImage:
           cover['extraLarge'] as String? ?? cover['large'] as String? ?? '',
       bannerImage: json['bannerImage'] as String? ?? '',
@@ -117,6 +123,7 @@ class AniListAnime {
 
   static const String fields = '''
     id title { romaji english native }
+    synonyms
     coverImage { large extraLarge } bannerImage description(asHtml: false)
     averageScore genres status format season seasonYear episodes duration
     nextAiringEpisode { timeUntilAiring episode }
@@ -203,7 +210,7 @@ class AniListClient {
     };
     final String query =
         '''query(\$search: String, \$genre: String, \$season: MediaSeason, \$year: Int, \$page: Int) {
-      Page(page: \$page, perPage: 30) { pageInfo { hasNextPage }
+      Page(page: \$page, perPage: 25) { pageInfo { hasNextPage }
         media(type: ANIME, isAdult: false, search: \$search, genre: \$genre, season: \$season,
           seasonYear: \$year, sort: POPULARITY_DESC) { $_fields }
       }
@@ -271,7 +278,7 @@ class AniListClient {
         final int seconds =
             int.tryParse(response.headers['retry-after'] ?? '') ??
             (1 << attempt);
-        await _wait(Duration(seconds: seconds.clamp(1, 30)));
+        await _wait(Duration(seconds: seconds.clamp(1, 120)));
       }
       if (response.statusCode == 429) {
         throw const AniListException(

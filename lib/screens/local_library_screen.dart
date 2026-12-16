@@ -12,22 +12,26 @@ import '../data/local_library.dart';
 import '../data/local_library_scanner.dart';
 import '../data/settings_controller.dart';
 import '../data/yoru_audio_handler.dart';
+import '../data/anilist_client.dart';
 import '../models/yoru_theme_tokens.dart';
 import '../widgets/miuix_components.dart';
 import '../widgets/miuix_top_app_bar.dart';
 import 'cover_crop_screen.dart';
 import 'local_player_screen.dart';
+import 'anilist_screens.dart';
 
 class LocalLibraryScreen extends StatefulWidget {
   const LocalLibraryScreen({
     super.key,
     required this.settings,
     this.audioHandler,
+    this.aniListClient,
     this.managementOnly = false,
   });
 
   final SettingsController settings;
   final YoruAudioHandler? audioHandler;
+  final AniListClient? aniListClient;
   final bool managementOnly;
 
   @override
@@ -368,6 +372,10 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
       controller: controller,
       padding: EdgeInsets.fromLTRB(12, topInset + 12, 12, 32),
       children: <Widget>[
+        AniListLibrarySection(
+          settings: widget.settings,
+          client: widget.aniListClient,
+        ),
         if (series.isEmpty)
           const Padding(
             padding: EdgeInsets.only(top: 64),

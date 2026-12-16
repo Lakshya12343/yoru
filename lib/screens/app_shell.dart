@@ -85,6 +85,7 @@ class _AppShellState extends State<AppShell> {
         YoruTabId.library => LocalLibraryScreen(
           settings: widget.settings,
           audioHandler: widget.audioHandler,
+          aniListClient: widget.aniListClient,
         ),
         YoruTabId.settings => SettingsScreen(
           settings: widget.settings,

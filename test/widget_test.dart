@@ -15,6 +15,7 @@ import 'package:yoru/data/cover_store.dart';
 import 'package:yoru/data/local_library_scanner.dart';
 import 'package:yoru/data/subtitle_renderer_config.dart';
 import 'package:yoru/data/anilist_client.dart';
+import 'package:yoru/data/anime_library_store.dart';
 import 'package:yoru/main.dart';
 import 'package:yoru/models/app_settings.dart';
 import 'package:yoru/widgets/miuix_navigation_bar.dart';
@@ -92,6 +93,128 @@ void main() {
       expect(requests, 2);
       expect(waits, <Duration>[const Duration(seconds: 3)]);
       expect(page.hasNextPage, isTrue);
+    },
+  );
+
+  test('AniList client serves cached data when refresh is offline', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    DateTime now = DateTime.utc(2026, 12, 16);
+    int requests = 0;
+    final AniListClient client = AniListClient(
+      preferences: prefs,
+      cacheTtl: const Duration(seconds: 1),
+      clock: () => now,
+      transport: (String query, Map<String, Object?> variables) async {
+        requests++;
+        if (requests > 1) return const GraphQlResponse(503, '');
+        return const GraphQlResponse(
+          200,
+          '{"data":{"Page":{"media":[{"id":7,"title":{"romaji":"Cached"}}]}}}',
+        );
+      },
+    );
+    expect((await client.fetchHome('popular')).single.title, 'Cached');
+    now = now.add(const Duration(seconds: 2));
+    expect((await client.fetchHome('popular')).single.id, 7);
+    expect(requests, 2);
+  });
+
+  test(
+    'AniList matches require confidence and saved matches survive rescans',
+    () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final AnimeLibraryStore store = AnimeLibraryStore(preferences: prefs);
+      const AniListAnime known = AniListAnime(
+        id: 42,
+        title: 'Sintel',
+        nativeTitle: 'Sintel',
+        score: 87,
+        genres: <String>['Fantasy'],
+      );
+      expect(confidentAnimeMatch('Sintel', <AniListAnime>[known])?.id, 42);
+      expect(
+        confidentAnimeMatch('Sintel Movie', <AniListAnime>[known]),
+        isNull,
+      );
+      expect(
+        confidentAnimeMatch('Unrelated Bunny', <AniListAnime>[known]),
+        isNull,
+      );
+
+      const LocalEpisode episode = LocalEpisode(
+        name: 'Sintel - 01.mp4',
+        sourceUri: 'content://folder/sintel-01',
+        folderUri: 'content://folder',
+        seriesTitle: 'Sintel',
+        episodeNumber: 1,
+      );
+      await store.setCategory(42, 'Watching', localSeriesId: episode.seriesId);
+      await store.saveOverrides(
+        42,
+        title: 'Sintel (edited)',
+        rating: 91,
+        about: 'My synopsis',
+        genres: const <String>['Drama'],
+      );
+      await store.setManualMatch(episode.seriesId, 42);
+      final List<LocalSeries> series = groupLocalEpisodes(<LocalEpisode>[
+        episode,
+      ]);
+      expect(
+        localEpisodesForAnime(
+          anime: known,
+          animeId: 42,
+          series: series,
+          manualMatches: await store.loadManualMatches(),
+        ),
+        <LocalEpisode>[episode],
+      );
+      final LocalLibraryStore localStore = LocalLibraryStore();
+      await localStore.saveFolderScan('content://folder', <LocalEpisode>[
+        episode,
+      ]);
+      await localStore.saveFolderScan('content://folder', <LocalEpisode>[
+        episode,
+      ]);
+
+      final AnimeLibraryRecord record = (await store.loadEntries()).single;
+      expect(record.category, 'Watching');
+      expect(record.apply(known).title, 'Sintel (edited)');
+      expect(record.apply(known).score, 91);
+      expect(record.apply(known).description, 'My synopsis');
+      expect(record.apply(known).genres, <String>['Drama']);
+      expect(await store.loadManualMatches(), <String, int>{
+        episode.seriesId: 42,
+      });
+      expect(
+        (await localStore.loadEpisodes()).single.seriesId,
+        episode.seriesId,
+      );
+
+      const PlaybackContinuityStore continuity = PlaybackContinuityStore();
+      await continuity.setEpisodeWatched(
+        '/app-private/episode.mp4',
+        true,
+        sourceUri: episode.sourceUri,
+      );
+      expect(await continuity.isWatched('/app-private/episode.mp4'), isTrue);
+      expect(await continuity.isWatched(episode.sourceUri), isTrue);
+      expect(
+        countWatchedLocalEpisodes(
+          <LocalEpisode>[episode],
+          <String>{episode.sourceUri},
+        ),
+        1,
+      );
+      await store.resetOverrides(42);
+      final AnimeLibraryRecord reset = (await store.loadEntries()).single;
+      expect(reset.category, 'Watching');
+      expect(reset.apply(known).title, 'Sintel');
+      expect(await store.loadManualMatches(), <String, int>{
+        episode.seriesId: 42,
+      });
     },
   );
 
@@ -601,6 +724,23 @@ void main() {
     expect(find.text('Add folder'), findsOneWidget);
     expect(find.text('Rescan'), findsOneWidget);
     expect(find.text('Import covers'), findsOneWidget);
+  });
+
+  testWidgets('Library shows AniList tracking categories', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final SettingsController settings = SettingsController();
+    await settings.load();
+    await tester.pumpWidget(
+      YoruApp(settings: settings, aniListClient: _offlineAniListClient()),
+    );
+    await tester.tap(find.text('Library'));
+    await tester.pumpAndSettle();
+    expect(find.text('Anime tracker'), findsOneWidget);
+    expect(find.text('Watching'), findsOneWidget);
+    expect(find.text('Planned'), findsOneWidget);
+    expect(find.text('Auto-match'), findsOneWidget);
   });
 
   testWidgets('floating navigation reserves space below scroll content', (

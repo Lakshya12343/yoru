@@ -6,7 +6,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/anilist_client.dart';
+import '../data/anime_library_store.dart';
+import '../data/local_library.dart';
+import '../data/playback_continuity.dart';
 import '../data/settings_controller.dart';
+import '../models/app_settings.dart';
 import '../models/yoru_theme_tokens.dart';
 import '../widgets/miuix_components.dart';
 import '../widgets/miuix_top_app_bar.dart';
@@ -107,10 +111,128 @@ class _AniListHomeFeedState extends State<AniListHomeFeed> {
                   settings: widget.settings,
                   client: _client,
                 ),
+              if (order.contains('continue_watching') &&
+                  !widget.settings.layout.hiddenHomeRows.contains(
+                    'continue_watching',
+                  ))
+                _ContinueWatchingRow(
+                  settings: widget.settings,
+                  client: _client,
+                ),
             ],
           );
         },
   );
+}
+
+class _ContinueEntry {
+  const _ContinueEntry(this.series, this.episode, this.position, this.animeId);
+  final LocalSeries series;
+  final LocalEpisode episode;
+  final Duration position;
+  final int animeId;
+}
+
+class _ContinueWatchingRow extends StatefulWidget {
+  const _ContinueWatchingRow({required this.settings, required this.client});
+  final SettingsController settings;
+  final AniListClient client;
+  @override
+  State<_ContinueWatchingRow> createState() => _ContinueWatchingRowState();
+}
+
+class _ContinueWatchingRowState extends State<_ContinueWatchingRow> {
+  final LocalLibraryStore _local = LocalLibraryStore();
+  final AnimeLibraryStore _library = AnimeLibraryStore();
+  final PlaybackContinuityStore _continuity = const PlaybackContinuityStore();
+  late final Future<List<_ContinueEntry>> _entries = _load();
+
+  Future<List<_ContinueEntry>> _load() async {
+    final List<LocalEpisode> episodes = await _local.loadEpisodes();
+    final List<LocalSeries> series = groupLocalEpisodes(episodes);
+    final Map<String, int> matches = await _library.loadManualMatches();
+    final List<_ContinueEntry> results = <_ContinueEntry>[];
+    for (final LocalSeries item in series) {
+      final int? animeId = matches[item.id];
+      if (animeId == null) continue;
+      for (final LocalEpisode episode in item.episodes) {
+        if (await _continuity.isWatched(episode.sourceUri)) continue;
+        final Duration position = await _continuity.loadPosition(
+          episode.sourceUri,
+        );
+        if (position > Duration.zero) {
+          results.add(_ContinueEntry(item, episode, position, animeId));
+        }
+      }
+    }
+    return results;
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<_ContinueEntry>>(
+    future: _entries,
+    builder: (BuildContext context, AsyncSnapshot<List<_ContinueEntry>> snapshot) {
+      if (!snapshot.hasData || snapshot.data!.isEmpty) {
+        return const SizedBox.shrink();
+      }
+      final List<_ContinueEntry> entries = snapshot.data!;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const MiuixSmallTitle('Continue watching'),
+          SizedBox(
+            height: 108,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              itemCount: entries.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (BuildContext context, int index) {
+                final _ContinueEntry entry = entries[index];
+                return SizedBox(
+                  width: 250,
+                  child: MiuixCard(
+                    margin: EdgeInsets.zero,
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => AniListDetailScreen(
+                          animeId: entry.animeId,
+                          settings: widget.settings,
+                          client: widget.client,
+                        ),
+                      ),
+                    ),
+                    insideMargin: const EdgeInsets.all(10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          entry.series.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Episode ${entry.episode.episodeNumber ?? '—'} · ${_formatShortDuration(entry.position)}',
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+String _formatShortDuration(Duration duration) {
+  final int hours = duration.inHours;
+  final int minutes = duration.inMinutes.remainder(60);
+  final int seconds = duration.inSeconds.remainder(60);
+  return hours > 0 ? '${hours}h ${minutes}m' : '${minutes}m ${seconds}s';
 }
 
 class _HomeSkeleton extends StatelessWidget {
@@ -563,6 +685,366 @@ class _SearchResult extends StatelessWidget {
   );
 }
 
+class AniListLibrarySection extends StatefulWidget {
+  const AniListLibrarySection({super.key, required this.settings, this.client});
+  final SettingsController settings;
+  final AniListClient? client;
+  @override
+  State<AniListLibrarySection> createState() => _AniListLibrarySectionState();
+}
+
+class _AniListLibrarySectionState extends State<AniListLibrarySection> {
+  late final AniListClient _client = widget.client ?? AniListClient();
+  final AnimeLibraryStore _store = AnimeLibraryStore();
+  final LocalLibraryStore _localStore = LocalLibraryStore();
+  final PlaybackContinuityStore _continuity = const PlaybackContinuityStore();
+  List<AnimeLibraryRecord> _entries = <AnimeLibraryRecord>[];
+  List<LocalSeries> _series = <LocalSeries>[];
+  Map<String, int> _matches = <String, int>{};
+  Map<String, int> _watchedCounts = <String, int>{};
+  String _category = 'All';
+  bool _loading = true;
+  bool _matching = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final List<LocalEpisode> episodes = await _localStore.loadEpisodes();
+    final List<AnimeLibraryRecord> entries = await _store.loadEntries();
+    final Map<String, int> matches = await _store.loadManualMatches();
+    final Map<String, int> watched = <String, int>{};
+    for (final LocalSeries series in groupLocalEpisodes(episodes)) {
+      final Set<String> watchedUris = <String>{};
+      for (final LocalEpisode episode in series.episodes) {
+        if (await _continuity.isWatched(episode.sourceUri)) {
+          watchedUris.add(episode.sourceUri);
+        }
+      }
+      watched[series.id] = countWatchedLocalEpisodes(
+        series.episodes,
+        watchedUris,
+      );
+    }
+    if (mounted) {
+      setState(() {
+        _series = groupLocalEpisodes(episodes);
+        _entries = entries;
+        _matches = matches;
+        _watchedCounts = watched;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _createCategory() async {
+    final TextEditingController controller = TextEditingController();
+    final String? value = await showDialog<String>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('New library category'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Category name'),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (value == null || value.isEmpty) return;
+    final List<String> categories = <String>[
+      ...widget.settings.library.customCategories,
+      value,
+    ];
+    await widget.settings.updateLibrary(
+      (LibrarySettings current) =>
+          current.copyWith(customCategories: categories),
+    );
+  }
+
+  Future<void> _fixMatch(LocalSeries series) async {
+    final AniListPage results = await _client.search(title: series.title);
+    if (!mounted) return;
+    final AniListAnime? chosen = await showDialog<AniListAnime>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: Text('Fix match · ${series.title}'),
+        content: SizedBox(
+          width: 420,
+          child: results.items.isEmpty
+              ? const Text(
+                  'No AniList results. Search this title on AniList and try again.',
+                )
+              : ListView(
+                  shrinkWrap: true,
+                  children: results.items
+                      .map(
+                        (AniListAnime anime) => ListTile(
+                          leading: Text(
+                            '${(animeTitleMatchConfidence(series.title, anime) * 100).round()}%',
+                          ),
+                          title: Text(anime.title),
+                          subtitle: Text(
+                            '${anime.format} · ${anime.seasonYear ?? 'Year unknown'}',
+                          ),
+                          onTap: () => Navigator.pop(context, anime),
+                        ),
+                      )
+                      .toList(),
+                ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (chosen == null) return;
+    await _store.setManualMatch(series.id, chosen.id);
+    await _refresh();
+  }
+
+  Future<void> _autoMatch() async {
+    setState(() => _matching = true);
+    int matched = 0;
+    for (final LocalSeries series in _series) {
+      if (_matches.containsKey(series.id)) continue;
+      try {
+        final AniListPage page = await _client.search(title: series.title);
+        final AniListAnime? candidate = confidentAnimeMatch(
+          series.title,
+          page.items,
+        );
+        if (candidate != null) {
+          await _store.setManualMatch(series.id, candidate.id);
+          matched++;
+        }
+      } on Object {
+        // Leave this series unmatched; the user can resolve it explicitly.
+      }
+    }
+    await _refresh();
+    if (mounted) {
+      setState(() => _matching = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Matched $matched high-confidence series.')),
+      );
+    }
+  }
+
+  void _openDetails(int animeId) {
+    Navigator.of(context)
+        .push<void>(
+          MaterialPageRoute<void>(
+            builder: (BuildContext context) => AniListDetailScreen(
+              animeId: animeId,
+              settings: widget.settings,
+              client: _client,
+            ),
+          ),
+        )
+        .then((_) => _refresh());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String> categories = <String>[
+      'All',
+      ...widget.settings.library.allCategories,
+    ];
+    final List<AnimeLibraryRecord> visible = _category == 'All'
+        ? _entries
+        : _entries
+              .where((AnimeLibraryRecord entry) => entry.category == _category)
+              .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            const Expanded(child: MiuixSmallTitle('Anime tracker')),
+            TextButton.icon(
+              onPressed: _series.isEmpty || _matching ? null : _autoMatch,
+              icon: _matching
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.auto_awesome),
+              label: const Text('Auto-match'),
+            ),
+            IconButton(
+              tooltip: 'Add category',
+              onPressed: _createCategory,
+              icon: const Icon(Icons.add),
+            ),
+          ],
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: categories
+                .map(
+                  (String category) => Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(category),
+                      selected: _category == category,
+                      onSelected: (_) => setState(() => _category = category),
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+        ),
+        if (_loading) const LinearProgressIndicator(),
+        if (!_loading && visible.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Text(
+              _category == 'All'
+                  ? 'Add anime from its detail page. Local series can be matched below.'
+                  : 'No anime in $_category yet.',
+            ),
+          ),
+        for (final AnimeLibraryRecord entry in visible)
+          _TrackedAnimeTile(
+            entry: entry,
+            localSeries: _series
+                .where(
+                  (LocalSeries series) => _matches[series.id] == entry.animeId,
+                )
+                .firstOrNull,
+            watchedCounts: _watchedCounts,
+            client: _client,
+            onTap: () => _openDetails(entry.animeId),
+            onRemove: () async {
+              await _store.remove(entry.animeId);
+              await _refresh();
+            },
+          ),
+        if (_series.isNotEmpty) ...<Widget>[
+          const MiuixSmallTitle('Local series · AniList matches'),
+          for (final LocalSeries series in _series)
+            MiuixCard(
+              margin: const EdgeInsets.only(bottom: 6),
+              insideMargin: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 2,
+              ),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.video_library_outlined),
+                title: Text(
+                  series.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  _matches.containsKey(series.id)
+                      ? 'Matched · AniList #${_matches[series.id]}'
+                      : 'Unmatched · ${series.episodes.length} episodes',
+                ),
+                trailing: TextButton(
+                  onPressed: () => _fixMatch(series),
+                  child: Text(
+                    _matches.containsKey(series.id) ? 'Fix match' : 'Fix match',
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+class _TrackedAnimeTile extends StatelessWidget {
+  const _TrackedAnimeTile({
+    required this.entry,
+    required this.localSeries,
+    required this.watchedCounts,
+    required this.client,
+    required this.onTap,
+    required this.onRemove,
+  });
+  final AnimeLibraryRecord entry;
+  final LocalSeries? localSeries;
+  final Map<String, int> watchedCounts;
+  final AniListClient client;
+  final VoidCallback onTap;
+  final VoidCallback onRemove;
+  @override
+  Widget build(BuildContext context) => MiuixCard(
+    margin: const EdgeInsets.only(bottom: 6),
+    insideMargin: const EdgeInsets.all(8),
+    onTap: onTap,
+    child: FutureBuilder<AniListAnime>(
+      future: client.anime(entry.animeId),
+      builder: (BuildContext context, AsyncSnapshot<AniListAnime> snapshot) {
+        final AniListAnime? anime = snapshot.data == null
+            ? null
+            : entry.apply(snapshot.data!);
+        final int watched = localSeries == null
+            ? 0
+            : watchedCounts[localSeries!.id] ?? 0;
+        final int total = localSeries?.episodes.length ?? anime?.episodes ?? 0;
+        return ListTile(
+          leading: SizedBox(
+            width: 44,
+            height: 60,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(7),
+              child: _AnimeImage(
+                url: anime?.coverImage ?? '',
+                fit: BoxFit.cover,
+              ),
+            ),
+          ),
+          title: Text(
+            anime?.title ?? entry.title ?? 'Anime #${entry.animeId}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(entry.category),
+              if (total > 0) ...<Widget>[
+                Text('$watched / $total episodes watched'),
+                LinearProgressIndicator(
+                  value: (watched / total).clamp(0.0, 1.0),
+                ),
+              ],
+            ],
+          ),
+          trailing: IconButton(
+            tooltip: 'Remove from library',
+            onPressed: onRemove,
+            icon: const Icon(Icons.remove_circle_outline),
+          ),
+        );
+      },
+    ),
+  );
+}
+
 class AniListDetailScreen extends StatefulWidget {
   const AniListDetailScreen({
     super.key,
@@ -579,7 +1061,152 @@ class AniListDetailScreen extends StatefulWidget {
 
 class _AniListDetailScreenState extends State<AniListDetailScreen> {
   late final AniListClient _client = widget.client ?? AniListClient();
+  final AnimeLibraryStore _libraryStore = AnimeLibraryStore();
+  final LocalLibraryStore _localStore = LocalLibraryStore();
   late Future<AniListAnime> _anime = _client.anime(widget.animeId);
+  AnimeLibraryRecord? _record;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRecord();
+  }
+
+  Future<void> _loadRecord() async {
+    final AnimeLibraryRecord? record = (await _libraryStore.loadEntries())
+        .where((AnimeLibraryRecord entry) => entry.animeId == widget.animeId)
+        .firstOrNull;
+    if (mounted) setState(() => _record = record);
+  }
+
+  Future<void> _saveCategory(String category) async {
+    await _libraryStore.setCategory(widget.animeId, category);
+    await _loadRecord();
+  }
+
+  Future<void> _editAnime(AniListAnime anime) async {
+    final TextEditingController title = TextEditingController(
+      text: _record?.title ?? anime.title,
+    );
+    final TextEditingController rating = TextEditingController(
+      text: (_record?.rating ?? anime.score)?.toString() ?? '',
+    );
+    final TextEditingController status = TextEditingController(
+      text: _record?.status ?? anime.status,
+    );
+    final TextEditingController about = TextEditingController(
+      text: _record?.about ?? _plainDescription(anime.description),
+    );
+    final TextEditingController genres = TextEditingController(
+      text: (_record?.genres ?? anime.genres).join(', '),
+    );
+    final bool? save = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text('Edit anime details'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TextField(
+                controller: title,
+                decoration: const InputDecoration(labelText: 'Title'),
+              ),
+              TextField(
+                controller: rating,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Rating (0–100)'),
+              ),
+              TextField(
+                controller: status,
+                decoration: const InputDecoration(labelText: 'Status'),
+              ),
+              TextField(
+                controller: about,
+                minLines: 2,
+                maxLines: 5,
+                decoration: const InputDecoration(labelText: 'About'),
+              ),
+              TextField(
+                controller: genres,
+                decoration: const InputDecoration(
+                  labelText: 'Genres (comma separated)',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (save == true) {
+      await _libraryStore.saveOverrides(
+        anime.id,
+        title: title.text,
+        rating: int.tryParse(rating.text),
+        about: about.text,
+        genres: genres.text
+            .split(',')
+            .map((String value) => value.trim())
+            .where((String value) => value.isNotEmpty)
+            .toList(),
+        status: status.text,
+      );
+      await _loadRecord();
+    }
+    title.dispose();
+    rating.dispose();
+    status.dispose();
+    about.dispose();
+    genres.dispose();
+  }
+
+  Future<void> _fixLocalMatch() async {
+    final List<LocalEpisode> episodes = await _localStore.loadEpisodes();
+    final List<LocalSeries> series = groupLocalEpisodes(episodes);
+    if (!mounted || series.isEmpty) return;
+    final LocalSeries? selected = await showDialog<LocalSeries>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('Fix local series match'),
+        content: SizedBox(
+          width: 420,
+          child: ListView(
+            shrinkWrap: true,
+            children: series
+                .map(
+                  (LocalSeries item) => ListTile(
+                    title: Text(item.title),
+                    subtitle: Text('${item.episodes.length} episodes'),
+                    onTap: () => Navigator.pop(context, item),
+                  ),
+                )
+                .toList(),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (selected != null) {
+      await _libraryStore.setManualMatch(selected.id, widget.animeId);
+      if (mounted) setState(() {});
+    }
+  }
+
   @override
   Widget build(BuildContext context) => MiuixScaffold(
     title: 'Anime details',
@@ -605,7 +1232,9 @@ class _AniListDetailScreenState extends State<AniListDetailScreen> {
               );
             }
             if (!snapshot.hasData) return const _SearchSkeleton();
-            final AniListAnime anime = snapshot.data!;
+            final AniListAnime originalAnime = snapshot.data!;
+            final AniListAnime anime =
+                _record?.apply(originalAnime) ?? originalAnime;
             final String metadata = <String>[
               if (anime.format.isNotEmpty) anime.format,
               if (anime.status.isNotEmpty) anime.status.replaceAll('_', ' '),
@@ -653,6 +1282,44 @@ class _AniListDetailScreenState extends State<AniListDetailScreen> {
                   anime.title,
                   style: YoruTheme.textStylesOf(context).headline1,
                 ),
+                Wrap(
+                  spacing: 8,
+                  children: <Widget>[
+                    PopupMenuButton<String>(
+                      tooltip: 'Add to library or change category',
+                      onSelected: _saveCategory,
+                      itemBuilder: (BuildContext context) => widget
+                          .settings
+                          .library
+                          .allCategories
+                          .map(
+                            (String category) => PopupMenuItem<String>(
+                              value: category,
+                              child: Text(category),
+                            ),
+                          )
+                          .toList(),
+                      child: Chip(
+                        avatar: const Icon(Icons.bookmark_add_outlined),
+                        label: Text(_record?.category ?? 'Add to Library'),
+                      ),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.edit_outlined),
+                      label: const Text('Edit details'),
+                      onPressed: () => _editAnime(originalAnime),
+                    ),
+                    if (_record != null)
+                      ActionChip(
+                        avatar: const Icon(Icons.restart_alt),
+                        label: const Text('Reset edits'),
+                        onPressed: () async {
+                          await _libraryStore.resetOverrides(anime.id);
+                          await _loadRecord();
+                        },
+                      ),
+                  ],
+                ),
                 if (anime.nativeTitle.isNotEmpty)
                   Text(
                     anime.nativeTitle,
@@ -698,12 +1365,84 @@ class _AniListDetailScreenState extends State<AniListDetailScreen> {
                       : _plainDescription(anime.description),
                 ),
                 const MiuixSmallTitle('Local episodes'),
-                const Text('No linked local episodes yet.'),
+                FutureBuilder<List<LocalEpisode>>(
+                  future: _linkedEpisodes(anime),
+                  builder:
+                      (
+                        BuildContext context,
+                        AsyncSnapshot<List<LocalEpisode>> local,
+                      ) {
+                        if (local.hasError) {
+                          return const Text('Could not load local episodes.');
+                        }
+                        if (!local.hasData) {
+                          return const LinearProgressIndicator();
+                        }
+                        if (local.data!.isEmpty) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              const Text(
+                                'No local episodes matched with high confidence.',
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _fixLocalMatch,
+                                icon: const Icon(Icons.link),
+                                label: const Text('Fix match'),
+                              ),
+                            ],
+                          );
+                        }
+                        return Column(
+                          children: <Widget>[
+                            for (final LocalEpisode episode in local.data!)
+                              ListTile(
+                                dense: true,
+                                leading: const Icon(Icons.play_circle_outline),
+                                title: Text(
+                                  episode.episodeNumber == null
+                                      ? episode.name
+                                      : 'Episode ${episode.episodeNumber} · ${episode.name}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: FutureBuilder<bool>(
+                                  future: const PlaybackContinuityStore()
+                                      .isWatched(episode.sourceUri),
+                                  builder: (_, AsyncSnapshot<bool> watched) =>
+                                      Text(
+                                        watched.data == true
+                                            ? 'Watched'
+                                            : 'Not watched',
+                                      ),
+                                ),
+                              ),
+                            TextButton.icon(
+                              onPressed: _fixLocalMatch,
+                              icon: const Icon(Icons.link),
+                              label: const Text('Fix match'),
+                            ),
+                          ],
+                        );
+                      },
+                ),
               ],
             );
           },
         ),
   );
+
+  Future<List<LocalEpisode>> _linkedEpisodes(AniListAnime anime) async {
+    final List<LocalEpisode> episodes = await _localStore.loadEpisodes();
+    final List<LocalSeries> series = groupLocalEpisodes(episodes);
+    final Map<String, int> matches = await _libraryStore.loadManualMatches();
+    return localEpisodesForAnime(
+      anime: anime,
+      animeId: anime.id,
+      series: series,
+      manualMatches: matches,
+    );
+  }
 }
 
 String _formatCountdown(int seconds) {

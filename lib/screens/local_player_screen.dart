@@ -387,16 +387,29 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
           thresholdPercent: _settings.watchedThresholdPercent,
         )) {
       await _continuity.clearPosition(_currentPath);
+      if (_currentLibrarySourceUri != null) {
+        await _continuity.clearPosition(_currentLibrarySourceUri!);
+      }
       return;
     }
     await _continuity.savePosition(_currentPath, position);
+    if (_currentLibrarySourceUri != null) {
+      await _continuity.savePosition(_currentLibrarySourceUri!, position);
+    }
   }
 
   Future<void> _markWatched() async {
     if (_watched) return;
     _watched = true;
-    await _continuity.setWatched(_currentPath, true);
+    await _continuity.setEpisodeWatched(
+      _currentPath,
+      true,
+      sourceUri: _currentLibrarySourceUri,
+    );
     await _continuity.clearPosition(_currentPath);
+    if (_currentLibrarySourceUri != null) {
+      await _continuity.clearPosition(_currentLibrarySourceUri!);
+    }
     if (mounted) setState(() {});
   }
 

@@ -69,6 +69,17 @@ class PlaybackContinuityStore {
     await prefs.setBool(_key('watched', path), watched);
   }
 
+  Future<void> setEpisodeWatched(
+    String path,
+    bool watched, {
+    String? sourceUri,
+  }) async {
+    await setWatched(path, watched);
+    if (sourceUri != null && sourceUri != path) {
+      await setWatched(sourceUri, watched);
+    }
+  }
+
   Future<bool> isWatched(String path) async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     return prefs.getBool(_key('watched', path)) ?? false;

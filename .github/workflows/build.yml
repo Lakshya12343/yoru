@@ -53,6 +53,14 @@ jobs:
           YORU_RELEASE_KEY_ALIAS: ${{ secrets.YORU_RELEASE_KEY_ALIAS }}
           YORU_RELEASE_KEY_PASSWORD: ${{ secrets.YORU_RELEASE_KEY_PASSWORD }}
 
+      - name: Verify internet permission in release APK
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          AAPT="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)"
+          test -x "$AAPT"
+          "$AAPT" dump permissions "$APK" | tee "$RUNNER_TEMP/yoru-apk-permissions.txt"
+          grep -q "android.permission.INTERNET" "$RUNNER_TEMP/yoru-apk-permissions.txt"
+
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:

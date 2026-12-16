@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+
+import 'episode_label.dart';
 
 class YoruAudioHandler extends BaseAudioHandler {
   YoruAudioHandler({this.hardwareDecoding = true}) {
@@ -38,11 +39,12 @@ class YoruAudioHandler extends BaseAudioHandler {
     String path, {
     Duration startAt = Duration.zero,
     bool? useHardwareDecoding,
+    String? title,
   }) async {
     mediaItem.add(
       MediaItem(
         id: path,
-        title: path.split(Platform.pathSeparator).last,
+        title: title ?? episodeLabel(path).title,
         album: 'Yoru',
       ),
     );

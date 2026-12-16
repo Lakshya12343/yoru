@@ -130,6 +130,15 @@ Duration? introSkipTarget({
   return position <= const Duration(seconds: 30) ? end : null;
 }
 
+/// True only inside an intro the user has marked, never a guessed one.
+bool inKnownIntro({
+  required Duration position,
+  required EpisodeMarkers markers,
+}) =>
+    markers.introEnd > markers.introStart &&
+    position >= markers.introStart &&
+    position < markers.introEnd;
+
 Duration? outroSkipTarget({
   required Duration position,
   required Duration duration,

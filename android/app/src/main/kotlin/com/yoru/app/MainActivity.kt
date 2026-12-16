@@ -1,6 +1,9 @@
 package com.yoru.app
 
 import android.app.PictureInPictureParams
+import android.content.pm.ActivityInfo
+import android.provider.Settings
+import android.view.OrientationEventListener
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -19,6 +22,7 @@ class MainActivity : AudioServiceActivity() {
     private var pipEnabled = false
     private var methodChannel: MethodChannel? = null
     private var libraryChannel: MethodChannel? = null
+    private var orientationListener: OrientationEventListener? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -53,6 +57,20 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.yoru.app/orientation")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "lock" -> {
+                        lockOrientation(call.arguments == "landscape")
+                        result.success(null)
+                    }
+                    "release" -> {
+                        releaseOrientation()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "enter" -> {
@@ -72,6 +90,49 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    // Rotates at once, then hands control back to auto-rotate as soon as the
+    // device is held that way. With auto-rotate off the lock stays.
+    private fun lockOrientation(landscape: Boolean) {
+        orientationListener?.disable()
+        requestedOrientation = if (landscape) {
+            ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+        }
+        @Suppress("DEPRECATION")
+        val rotation = windowManager.defaultDisplay.rotation
+        val upright = rotation == android.view.Surface.ROTATION_0 ||
+            rotation == android.view.Surface.ROTATION_180
+        val naturalLandscape = upright ==
+            (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        orientationListener = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(angle: Int) {
+                if (angle == ORIENTATION_UNKNOWN) return
+                val sideways = angle in 60..120 || angle in 240..300
+                val level = angle <= 30 || angle >= 330 || angle in 150..210
+                if (!sideways && !level) return
+                val heldLandscape = sideways != naturalLandscape
+                val autoRotate = Settings.System.getInt(
+                    contentResolver,
+                    Settings.System.ACCELEROMETER_ROTATION,
+                    0,
+                ) == 1
+                if (heldLandscape == landscape && autoRotate) releaseOrientation()
+            }
+        }.also { it.enable() }
+    }
+
+    private fun releaseOrientation() {
+        orientationListener?.disable()
+        orientationListener = null
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+
+    override fun onDestroy() {
+        orientationListener?.disable()
+        super.onDestroy()
     }
 
     private fun pipParams(): PictureInPictureParams =

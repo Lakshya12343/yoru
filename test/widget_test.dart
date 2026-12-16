@@ -12,6 +12,7 @@ import 'package:yoru/data/recent_videos_store.dart';
 import 'package:yoru/data/playback_continuity.dart';
 import 'package:yoru/data/local_library.dart';
 import 'package:yoru/data/cover_store.dart';
+import 'package:yoru/data/episode_label.dart';
 import 'package:yoru/data/local_library_scanner.dart';
 import 'package:yoru/data/subtitle_renderer_config.dart';
 import 'package:yoru/data/anilist_client.dart';
@@ -364,6 +365,34 @@ void main() {
       'sub-delay': '-1.25',
       'sub-ass-override': 'force',
     });
+  });
+
+  test('player titles never show file names', () {
+    expect(
+      episodeLabel('/a/[Group] Blue Lock - 03 (1080p).mkv').title,
+      'Blue Lock · Episode 3',
+    );
+    expect(
+      episodeLabel('/a/0123456789abcdef01234567_Blue_Lock_-_04.mp4').title,
+      'Blue Lock · Episode 4',
+    );
+    expect(episodeLabel('/a/07.mkv').title, 'Episode 7');
+    expect(episodeLabel('/a/Sintel.mp4').title, 'Sintel');
+  });
+
+  test('skip intro is offered only inside a marked intro', () {
+    const EpisodeMarkers markers = EpisodeMarkers(
+      introStart: Duration(seconds: 4),
+      introEnd: Duration(seconds: 92),
+    );
+    bool at(int seconds, EpisodeMarkers value) => inKnownIntro(
+      position: Duration(seconds: seconds),
+      markers: value,
+    );
+    expect(at(10, markers), isTrue);
+    expect(at(2, markers), isFalse);
+    expect(at(92, markers), isFalse);
+    expect(at(10, const EpisodeMarkers()), isFalse);
   });
 
   test('intro and outro marker windows return correct skip targets', () {

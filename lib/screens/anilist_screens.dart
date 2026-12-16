@@ -13,6 +13,7 @@ import '../data/settings_controller.dart';
 import '../models/app_settings.dart';
 import '../models/yoru_theme_tokens.dart';
 import '../widgets/miuix_components.dart';
+import '../widgets/miuix_motion.dart' show MiuixPressFeedbackMode;
 import '../widgets/miuix_top_app_bar.dart';
 
 class AniListHomeFeed extends StatefulWidget {
@@ -194,7 +195,7 @@ class _ContinueWatchingRowState extends State<_ContinueWatchingRow> {
                   child: MiuixCard(
                     margin: EdgeInsets.zero,
                     onTap: () => Navigator.of(context).push<void>(
-                      MaterialPageRoute<void>(
+                      MiuixSubpageRoute<void>(
                         builder: (_) => AniListDetailScreen(
                           animeId: entry.animeId,
                           settings: widget.settings,
@@ -441,6 +442,7 @@ class AniListSearchScreen extends StatefulWidget {
 class _AniListSearchScreenState extends State<AniListSearchScreen> {
   late final AniListClient _client = widget.client ?? AniListClient();
   final TextEditingController _query = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
   Timer? _debounce;
   Future<AniListPage>? _results;
   String? _genre;
@@ -449,9 +451,21 @@ class _AniListSearchScreenState extends State<AniListSearchScreen> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _searchFocus.addListener(_onSearchFocusChanged);
+  }
+
+  void _onSearchFocusChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
     _debounce?.cancel();
     _query.dispose();
+    _searchFocus.removeListener(_onSearchFocusChanged);
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -481,13 +495,23 @@ class _AniListSearchScreenState extends State<AniListSearchScreen> {
               controller: controller,
               padding: EdgeInsets.fromLTRB(12, topInset + 12, 12, 24),
               children: <Widget>[
-                TextField(
-                  controller: _query,
-                  onChanged: (_) => _search(),
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: 'Search anime titles',
-                    border: OutlineInputBorder(),
+                AnimatedScale(
+                  scale: _searchFocus.hasFocus ? 1.025 : 1,
+                  duration: YoruTheme.of(context).animationsEnabled
+                      ? const Duration(milliseconds: 300)
+                      : Duration.zero,
+                  curve: Curves.easeInOut,
+                  child: MiuixSearchBar(
+                    controller: _query,
+                    focusNode: _searchFocus,
+                    hint: 'Search anime titles',
+                    margin: EdgeInsets.zero,
+                    onChanged: (_) => _search(),
+                    showClose: _searchFocus.hasFocus,
+                    onClose: () {
+                      _searchFocus.unfocus();
+                      FocusScope.of(context).unfocus();
+                    },
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -590,21 +614,64 @@ class _AniListSearchScreenState extends State<AniListSearchScreen> {
     T? current,
     List<T> values,
     ValueChanged<T?> onChanged,
-  ) => PopupMenuButton<T?>(
-    tooltip: label,
-    initialValue: current,
-    onSelected: onChanged,
-    itemBuilder: (BuildContext context) => <PopupMenuEntry<T?>>[
-      PopupMenuItem<T?>(value: null, child: Text('Any $label')),
-      ...values.map(
-        (T value) => PopupMenuItem<T?>(value: value, child: Text('$value')),
-      ),
-    ],
-    child: Chip(
-      label: Text(current == null ? label : '$label: $current'),
-      deleteIcon: current == null ? null : const Icon(Icons.close),
-      onDeleted: current == null ? null : () => onChanged(null),
-    ),
+  ) => _MiuixFilterChip<T>(
+    label: label,
+    current: current,
+    values: values,
+    onChanged: onChanged,
+  );
+}
+
+class _MiuixFilterChip<T> extends StatefulWidget {
+  const _MiuixFilterChip({
+    required this.label,
+    required this.current,
+    required this.values,
+    required this.onChanged,
+  });
+  final String label;
+  final T? current;
+  final List<T> values;
+  final ValueChanged<T?> onChanged;
+
+  @override
+  State<_MiuixFilterChip<T>> createState() => _MiuixFilterChipState<T>();
+}
+
+class _MiuixFilterChipState<T> extends State<_MiuixFilterChip<T>> {
+  final GlobalKey _anchor = GlobalKey();
+
+  Future<void> _open() async {
+    final RenderBox? box =
+        _anchor.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || widget.values.isEmpty) return;
+    final Offset topLeft = box.localToGlobal(Offset.zero);
+    final int selected = widget.current == null
+        ? 0
+        : widget.values.indexOf(widget.current as T) + 1;
+    final int? value = await showMiuixPopupMenu(
+      context: context,
+      anchorRect: topLeft & box.size,
+      items: <String>[
+        'Any ${widget.label}',
+        ...widget.values.map((T item) => '$item'),
+      ],
+      selectedIndex: selected,
+    );
+    if (value == null || !mounted) return;
+    widget.onChanged(value == 0 ? null : widget.values[value - 1]);
+  }
+
+  @override
+  Widget build(BuildContext context) => MiuixButton(
+    key: _anchor,
+    label: widget.current == null
+        ? widget.label
+        : '${widget.label}: ${widget.current}',
+    onPressed: _open,
+    primary: widget.current != null,
+    minHeight: 38,
+    insideMargin: const EdgeInsets.symmetric(horizontal: 14),
   );
 }
 
@@ -654,6 +721,7 @@ class _SearchResult extends StatelessWidget {
   Widget build(BuildContext context) => MiuixCard(
     margin: const EdgeInsets.only(bottom: 8),
     onTap: () => _openAnime(context, anime.id, settings, client),
+    pressFeedback: MiuixPressFeedbackMode.indicationOnly,
     insideMargin: const EdgeInsets.all(8),
     child: Row(
       children: <Widget>[
@@ -686,9 +754,15 @@ class _SearchResult extends StatelessWidget {
 }
 
 class AniListLibrarySection extends StatefulWidget {
-  const AniListLibrarySection({super.key, required this.settings, this.client});
+  const AniListLibrarySection({
+    super.key,
+    required this.settings,
+    this.client,
+    this.onLocalMatchesChanged,
+  });
   final SettingsController settings;
   final AniListClient? client;
+  final VoidCallback? onLocalMatchesChanged;
   @override
   State<AniListLibrarySection> createState() => _AniListLibrarySectionState();
 }
@@ -705,6 +779,7 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
   String _category = 'All';
   bool _loading = true;
   bool _matching = false;
+  bool _swipeCards = false;
 
   @override
   void initState() {
@@ -775,50 +850,6 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
     );
   }
 
-  Future<void> _fixMatch(LocalSeries series) async {
-    final AniListPage results = await _client.search(title: series.title);
-    if (!mounted) return;
-    final AniListAnime? chosen = await showDialog<AniListAnime>(
-      context: context,
-      builder: (BuildContext context) => AlertDialog(
-        title: Text('Fix match · ${series.title}'),
-        content: SizedBox(
-          width: 420,
-          child: results.items.isEmpty
-              ? const Text(
-                  'No AniList results. Search this title on AniList and try again.',
-                )
-              : ListView(
-                  shrinkWrap: true,
-                  children: results.items
-                      .map(
-                        (AniListAnime anime) => ListTile(
-                          leading: Text(
-                            '${(animeTitleMatchConfidence(series.title, anime) * 100).round()}%',
-                          ),
-                          title: Text(anime.title),
-                          subtitle: Text(
-                            '${anime.format} · ${anime.seasonYear ?? 'Year unknown'}',
-                          ),
-                          onTap: () => Navigator.pop(context, anime),
-                        ),
-                      )
-                      .toList(),
-                ),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-        ],
-      ),
-    );
-    if (chosen == null) return;
-    await _store.setManualMatch(series.id, chosen.id);
-    await _refresh();
-  }
-
   Future<void> _autoMatch() async {
     setState(() => _matching = true);
     int matched = 0;
@@ -839,6 +870,7 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
       }
     }
     await _refresh();
+    widget.onLocalMatchesChanged?.call();
     if (mounted) {
       setState(() => _matching = false);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -850,7 +882,7 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
   void _openDetails(int animeId) {
     Navigator.of(context)
         .push<void>(
-          MaterialPageRoute<void>(
+          MiuixSubpageRoute<void>(
             builder: (BuildContext context) => AniListDetailScreen(
               animeId: animeId,
               settings: widget.settings,
@@ -867,17 +899,29 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
       'All',
       ...widget.settings.library.allCategories,
     ];
-    final List<AnimeLibraryRecord> visible = _category == 'All'
-        ? _entries
-        : _entries
-              .where((AnimeLibraryRecord entry) => entry.category == _category)
-              .toList();
+    final List<AnimeLibraryRecord> visible =
+        (_category == 'All'
+              ? _entries.toList()
+              : _entries
+                    .where(
+                      (AnimeLibraryRecord entry) => entry.category == _category,
+                    )
+                    .toList())
+          ..removeWhere(
+            (AnimeLibraryRecord entry) =>
+                _matches.values.contains(entry.animeId),
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Row(
           children: <Widget>[
             const Expanded(child: MiuixSmallTitle('Anime tracker')),
+            IconButton(
+              tooltip: _swipeCards ? 'Show list view' : 'Show swipe cards',
+              onPressed: () => setState(() => _swipeCards = !_swipeCards),
+              icon: Icon(_swipeCards ? Icons.view_list : Icons.style_outlined),
+            ),
             TextButton.icon(
               onPressed: _series.isEmpty || _matching ? null : _autoMatch,
               icon: _matching
@@ -903,10 +947,12 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
                 .map(
                   (String category) => Padding(
                     padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text(category),
-                      selected: _category == category,
-                      onSelected: (_) => setState(() => _category = category),
+                    child: MiuixButton(
+                      label: category,
+                      primary: _category == category,
+                      minHeight: 38,
+                      insideMargin: const EdgeInsets.symmetric(horizontal: 14),
+                      onPressed: () => setState(() => _category = category),
                     ),
                   ),
                 )
@@ -919,58 +965,370 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: Text(
               _category == 'All'
-                  ? 'Add anime from its detail page. Local series can be matched below.'
+                  ? 'Add anime from its detail page. Local series are shown below.'
                   : 'No anime in $_category yet.',
             ),
           ),
-        for (final AnimeLibraryRecord entry in visible)
-          _TrackedAnimeTile(
-            entry: entry,
-            localSeries: _series
-                .where(
-                  (LocalSeries series) => _matches[series.id] == entry.animeId,
-                )
-                .firstOrNull,
-            watchedCounts: _watchedCounts,
+        if (_swipeCards && visible.isNotEmpty)
+          _SwipeAnimeDeck(
+            key: ValueKey<String>(
+              '$_category-${visible.map((e) => e.animeId).join(',')}',
+            ),
+            entries: visible,
             client: _client,
-            onTap: () => _openDetails(entry.animeId),
-            onRemove: () async {
-              await _store.remove(entry.animeId);
+            onTap: _openDetails,
+            onAction: (AnimeLibraryRecord entry, String category) async {
+              await _store.setCategory(entry.animeId, category);
               await _refresh();
             },
           ),
-        if (_series.isNotEmpty) ...<Widget>[
-          const MiuixSmallTitle('Local series · AniList matches'),
-          for (final LocalSeries series in _series)
-            MiuixCard(
-              margin: const EdgeInsets.only(bottom: 6),
-              insideMargin: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 2,
-              ),
-              child: ListTile(
-                dense: true,
-                leading: const Icon(Icons.video_library_outlined),
-                title: Text(
-                  series.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  _matches.containsKey(series.id)
-                      ? 'Matched · AniList #${_matches[series.id]}'
-                      : 'Unmatched · ${series.episodes.length} episodes',
-                ),
-                trailing: TextButton(
-                  onPressed: () => _fixMatch(series),
-                  child: Text(
-                    _matches.containsKey(series.id) ? 'Fix match' : 'Fix match',
+        if (!_swipeCards)
+          for (final AnimeLibraryRecord entry in visible)
+            _TrackedAnimeTile(
+              entry: entry,
+              localSeries: _series
+                  .where(
+                    (LocalSeries series) =>
+                        _matches[series.id] == entry.animeId,
+                  )
+                  .firstOrNull,
+              watchedCounts: _watchedCounts,
+              client: _client,
+              onTap: () => _openDetails(entry.animeId),
+              onRemove: () async {
+                await _store.remove(entry.animeId);
+                await _refresh();
+              },
+            ),
+      ],
+    );
+  }
+}
+
+class _SwipeAnimeDeck extends StatefulWidget {
+  const _SwipeAnimeDeck({
+    super.key,
+    required this.entries,
+    required this.client,
+    required this.onTap,
+    required this.onAction,
+  });
+  final List<AnimeLibraryRecord> entries;
+  final AniListClient client;
+  final ValueChanged<int> onTap;
+  final Future<void> Function(AnimeLibraryRecord, String) onAction;
+
+  @override
+  State<_SwipeAnimeDeck> createState() => _SwipeAnimeDeckState();
+}
+
+class _SwipeAnimeDeckState extends State<_SwipeAnimeDeck>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _fly = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
+  );
+  final Set<int> _dismissed = <int>{};
+  final Map<int, Future<AniListAnime>> _animeFutures =
+      <int, Future<AniListAnime>>{};
+  double _dragX = 0;
+  double _dragY = 0;
+  double _returnStartX = 0;
+  double _returnStartY = 0;
+  double _flyDirection = 1;
+  bool _isFlying = false;
+  bool _isReturning = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _fly.addListener(_onMotionTick);
+  }
+
+  void _onMotionTick() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _fly.removeListener(_onMotionTick);
+    _fly.dispose();
+    super.dispose();
+  }
+
+  Future<void> _settle(double width, double velocity) async {
+    final double distance = _dragX.abs();
+    final bool fling = velocity.abs() > 850;
+    if (distance < width * .35 && !fling) {
+      _returnStartX = _dragX;
+      _returnStartY = _dragY;
+      _isReturning = true;
+      await _fly.animateTo(
+        0,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOutBack,
+      );
+      if (mounted) {
+        setState(() {
+          _dragX = 0;
+          _dragY = 0;
+          _isReturning = false;
+        });
+      }
+      return;
+    }
+    final AnimeLibraryRecord? current = _current;
+    if (current == null) return;
+    _flyDirection = fling ? velocity.sign : _dragX.sign;
+    if (_flyDirection == 0) _flyDirection = 1;
+    _isFlying = true;
+    await _fly.forward(from: 0);
+    if (!mounted) return;
+    final String category = _flyDirection < 0 ? 'Dropped' : 'Completed';
+    setState(() {
+      _dismissed.add(current.animeId);
+      _dragX = 0;
+      _dragY = 0;
+      _isFlying = false;
+      _fly.value = 0;
+    });
+    await widget.onAction(current, category);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(category),
+          behavior: SnackBarBehavior.floating,
+          width: 190,
+          duration: const Duration(milliseconds: 1100),
+          shape: const StadiumBorder(),
+        ),
+      );
+    }
+  }
+
+  AnimeLibraryRecord? get _current => widget.entries
+      .where((AnimeLibraryRecord entry) => !_dismissed.contains(entry.animeId))
+      .firstOrNull;
+
+  Future<AniListAnime> _anime(int id) =>
+      _animeFutures.putIfAbsent(id, () => widget.client.anime(id));
+
+  @override
+  Widget build(BuildContext context) {
+    final List<AnimeLibraryRecord> remaining = widget.entries
+        .where(
+          (AnimeLibraryRecord entry) => !_dismissed.contains(entry.animeId),
+        )
+        .take(3)
+        .toList();
+    if (remaining.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.all(32),
+        child: Center(child: Text('You have reached the end of this list.')),
+      );
+    }
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double width = constraints.maxWidth;
+        final double rotation = _isReturning
+            ? (_returnStartX / width * .1745 * _fly.value).clamp(-.1745, .1745)
+            : (_dragX / width * .1745).clamp(-.1745, .1745);
+        final double animationOffset = _isFlying
+            ? _flyDirection * width * 1.15 * _fly.value
+            : 0;
+        final double dragOffsetX = _isReturning
+            ? _returnStartX * _fly.value
+            : _dragX;
+        final double dragOffsetY = _isReturning
+            ? _returnStartY * _fly.value
+            : _dragY;
+        final double opacity = (_dragX.abs() / (width * .35)).clamp(0.0, 1.0);
+        return SizedBox(
+          height: 438,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              for (int index = remaining.length - 1; index > 0; index--)
+                Positioned.fill(
+                  top: index * 13,
+                  child: Transform.scale(
+                    scale: 1 - index * .035,
+                    child: MiuixCard(
+                      margin: EdgeInsets.zero,
+                      insideMargin: EdgeInsets.zero,
+                      child: const SizedBox.expand(),
+                    ),
                   ),
                 ),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder:
+                    (Widget child, Animation<double> animation) =>
+                        SlideTransition(
+                          position: Tween<Offset>(
+                            begin: const Offset(0, .08),
+                            end: Offset.zero,
+                          ).animate(animation),
+                          child: FadeTransition(
+                            opacity: animation,
+                            child: child,
+                          ),
+                        ),
+                child: remaining.isEmpty
+                    ? const SizedBox.shrink()
+                    : GestureDetector(
+                        key: ValueKey<int>(remaining.first.animeId),
+                        onTap: () => widget.onTap(remaining.first.animeId),
+                        onPanUpdate: (DragUpdateDetails details) {
+                          if (_isFlying || _isReturning) return;
+                          setState(() {
+                            _dragX += details.delta.dx;
+                            _dragY += details.delta.dy;
+                          });
+                        },
+                        onPanEnd: (DragEndDetails details) =>
+                            _settle(width, details.velocity.pixelsPerSecond.dx),
+                        child: Transform.translate(
+                          offset: Offset(
+                            dragOffsetX + animationOffset,
+                            dragOffsetY,
+                          ),
+                          child: Transform.rotate(
+                            angle: rotation,
+                            child: Stack(
+                              children: <Widget>[
+                                MiuixCard(
+                                  margin: EdgeInsets.zero,
+                                  insideMargin: EdgeInsets.zero,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.vertical(
+                                            top: Radius.circular(
+                                              YoruTheme.of(
+                                                context,
+                                              ).cornerRadius,
+                                            ),
+                                          ),
+                                          child: FutureBuilder<AniListAnime>(
+                                            future: _anime(
+                                              remaining.first.animeId,
+                                            ),
+                                            builder:
+                                                (
+                                                  BuildContext context,
+                                                  AsyncSnapshot<AniListAnime>
+                                                  snapshot,
+                                                ) => _AnimeImage(
+                                                  url:
+                                                      snapshot
+                                                          .data
+                                                          ?.coverImage ??
+                                                      '',
+                                                  fit: BoxFit.cover,
+                                                ),
+                                          ),
+                                        ),
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          18,
+                                          14,
+                                          18,
+                                          18,
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: <Widget>[
+                                            FutureBuilder<AniListAnime>(
+                                              future: _anime(
+                                                remaining.first.animeId,
+                                              ),
+                                              builder:
+                                                  (
+                                                    BuildContext context,
+                                                    AsyncSnapshot<AniListAnime>
+                                                    snapshot,
+                                                  ) => Text(
+                                                    snapshot.data?.title ??
+                                                        remaining.first.title ??
+                                                        'Anime #${remaining.first.animeId}',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style:
+                                                        YoruTheme.textStylesOf(
+                                                          context,
+                                                        ).headline2,
+                                                  ),
+                                            ),
+                                            const SizedBox(height: 5),
+                                            Text(
+                                              remaining.first.category,
+                                              style: YoruTheme.textStylesOf(
+                                                context,
+                                              ).body2,
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              'Swipe left to drop · right to complete',
+                                              style: YoruTheme.textStylesOf(
+                                                context,
+                                              ).body2,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 28,
+                                  left: _dragX < 0 ? 22 : null,
+                                  right: _dragX >= 0 ? 22 : null,
+                                  child: Opacity(
+                                    opacity: opacity,
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: YoruTheme.colorsOf(
+                                          context,
+                                        ).primary,
+                                        borderRadius: BorderRadius.circular(24),
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 16,
+                                          vertical: 9,
+                                        ),
+                                        child: Text(
+                                          _dragX < 0 ? 'Dropped' : 'Completed',
+                                          style: TextStyle(
+                                            color: YoruTheme.colorsOf(
+                                              context,
+                                            ).onPrimary,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
               ),
-            ),
-        ],
-      ],
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -995,6 +1353,7 @@ class _TrackedAnimeTile extends StatelessWidget {
     margin: const EdgeInsets.only(bottom: 6),
     insideMargin: const EdgeInsets.all(8),
     onTap: onTap,
+    pressFeedback: MiuixPressFeedbackMode.indicationOnly,
     child: FutureBuilder<AniListAnime>(
       future: client.anime(entry.animeId),
       builder: (BuildContext context, AsyncSnapshot<AniListAnime> snapshot) {
@@ -1027,7 +1386,9 @@ class _TrackedAnimeTile extends StatelessWidget {
             children: <Widget>[
               Text(entry.category),
               if (total > 0) ...<Widget>[
-                Text('$watched / $total episodes watched'),
+                Text(
+                  '$watched / $total episode${total == 1 ? '' : 's'} watched',
+                ),
                 LinearProgressIndicator(
                   value: (watched / total).clamp(0.0, 1.0),
                 ),
@@ -1240,7 +1601,8 @@ class _AniListDetailScreenState extends State<AniListDetailScreen> {
               if (anime.status.isNotEmpty) anime.status.replaceAll('_', ' '),
               if (anime.season.isNotEmpty || anime.seasonYear != null)
                 '${anime.season} ${anime.seasonYear ?? ''}'.trim(),
-              if (anime.episodes != null) '${anime.episodes} episodes',
+              if (anime.episodes != null)
+                '${anime.episodes} episode${anime.episodes == 1 ? '' : 's'}',
               if (anime.duration != null) '${anime.duration} min/episode',
               if (anime.score != null) 'Score ${anime.score}%',
             ].join('  ·  ');
@@ -1472,7 +1834,7 @@ void _openAnime(
   AniListClient client,
 ) {
   Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(
+    MiuixSubpageRoute<void>(
       builder: (_) =>
           AniListDetailScreen(animeId: id, settings: settings, client: client),
     ),

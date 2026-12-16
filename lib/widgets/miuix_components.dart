@@ -1365,6 +1365,10 @@ class MiuixSearchBar extends StatelessWidget {
     required this.hint,
     this.onChanged,
     this.onSubmitted,
+    this.focusNode,
+    this.onTap,
+    this.showClose = false,
+    this.onClose,
     this.margin = const EdgeInsets.symmetric(horizontal: 12),
   });
 
@@ -1372,6 +1376,10 @@ class MiuixSearchBar extends StatelessWidget {
   final String hint;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
+  final FocusNode? focusNode;
+  final VoidCallback? onTap;
+  final bool showClose;
+  final VoidCallback? onClose;
   final EdgeInsetsGeometry margin;
 
   @override
@@ -1404,6 +1412,8 @@ class MiuixSearchBar extends StatelessWidget {
             Expanded(
               child: TextField(
                 controller: controller,
+                focusNode: focusNode,
+                onTap: onTap,
                 onChanged: onChanged,
                 onSubmitted: onSubmitted,
                 textInputAction: TextInputAction.search,
@@ -1450,6 +1460,12 @@ class MiuixSearchBar extends StatelessWidget {
                 );
               },
             ),
+            if (showClose)
+              IconButton(
+                tooltip: 'Close search',
+                onPressed: onClose,
+                icon: const Icon(Icons.close),
+              ),
           ],
         ),
       ),

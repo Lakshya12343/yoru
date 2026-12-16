@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../data/cover_store.dart';
+import '../data/anime_library_store.dart';
 import '../data/local_library.dart';
 import '../data/local_library_scanner.dart';
 import '../data/settings_controller.dart';
@@ -15,6 +16,7 @@ import '../data/yoru_audio_handler.dart';
 import '../data/anilist_client.dart';
 import '../models/yoru_theme_tokens.dart';
 import '../widgets/miuix_components.dart';
+import '../widgets/miuix_motion.dart' show MiuixPressFeedbackMode;
 import '../widgets/miuix_top_app_bar.dart';
 import 'cover_crop_screen.dart';
 import 'local_player_screen.dart';
@@ -42,10 +44,13 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
   final LocalLibraryStore _store = LocalLibraryStore();
   final LocalLibraryScanner _scanner = LocalLibraryScanner();
   final CoverStore _covers = const CoverStore();
+  final AnimeLibraryStore _animeStore = AnimeLibraryStore();
   List<String> _folders = <String>[];
   List<LocalEpisode> _episodes = <LocalEpisode>[];
   Map<String, File?> _coverFiles = <String, File?>{};
   Map<String, File?> _bannerFiles = <String, File?>{};
+  Map<String, int> _manualMatches = <String, int>{};
+  List<AnimeLibraryRecord> _trackedEntries = <AnimeLibraryRecord>[];
   String? _selectedSeriesId;
   bool _loading = true;
 
@@ -75,6 +80,10 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
   Future<void> _loadLibrary() async {
     final List<String> folders = await _store.loadFolders();
     final List<LocalEpisode> episodes = await _store.loadEpisodes();
+    final Map<String, int> manualMatches = await _animeStore
+        .loadManualMatches();
+    final List<AnimeLibraryRecord> trackedEntries = await _animeStore
+        .loadEntries();
     final List<LocalSeries> series = groupLocalEpisodes(episodes);
     final Map<String, File?> covers = <String, File?>{};
     final Map<String, File?> banners = <String, File?>{};
@@ -88,12 +97,75 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
       _episodes = episodes;
       _coverFiles = covers;
       _bannerFiles = banners;
+      _manualMatches = manualMatches;
+      _trackedEntries = trackedEntries;
       _loading = false;
       if (_selectedSeriesId != null &&
           !series.any((LocalSeries item) => item.id == _selectedSeriesId)) {
         _selectedSeriesId = null;
       }
     });
+  }
+
+  Future<void> _fixLocalMatch(LocalSeries series) async {
+    final AniListClient client = widget.aniListClient ?? AniListClient();
+    try {
+      final AniListPage page = await client.search(title: series.title);
+      if (!mounted) return;
+      final AniListAnime? selected = await showDialog<AniListAnime>(
+        context: context,
+        builder: (BuildContext dialogContext) => AlertDialog(
+          title: Text('Fix match · ${series.title}'),
+          content: SizedBox(
+            width: 420,
+            child: page.items.isEmpty
+                ? const Text('No AniList results were found for this title.')
+                : ListView(
+                    shrinkWrap: true,
+                    children: page.items
+                        .map(
+                          (AniListAnime anime) => ListTile(
+                            title: Text(anime.title),
+                            subtitle: Text(
+                              '${anime.format} · ${anime.seasonYear ?? 'Year unknown'}',
+                            ),
+                            onTap: () => Navigator.pop(dialogContext, anime),
+                          ),
+                        )
+                        .toList(),
+                  ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+          ],
+        ),
+      );
+      if (selected == null) return;
+      await _animeStore.setManualMatch(series.id, selected.id);
+      if (mounted) {
+        setState(() => _manualMatches[series.id] = selected.id);
+      }
+    } catch (error) {
+      _showMessage('Could not find a match: $error');
+    }
+  }
+
+  String _seriesSubtitle(LocalSeries series) {
+    final int? animeId = _manualMatches[series.id];
+    final AnimeLibraryRecord? tracked = animeId == null
+        ? null
+        : _trackedEntries
+              .where((AnimeLibraryRecord entry) => entry.animeId == animeId)
+              .firstOrNull;
+    final String count =
+        '${series.episodes.length} episode${series.episodes.length == 1 ? '' : 's'}';
+    if (animeId == null) return '$count · Unmatched';
+    return tracked == null
+        ? '$count · Matched AniList #$animeId'
+        : '$count · ${tracked.category} · AniList #$animeId';
   }
 
   Future<void> _pickAndScanFolder() async {
@@ -187,8 +259,7 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
       }
       if (!mounted) return;
       await Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          fullscreenDialog: true,
+        MiuixSubpageRoute<void>(
           builder: (BuildContext context) => LocalPlayerScreen(
             path: videoPath,
             settings: widget.settings,
@@ -375,6 +446,7 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
         AniListLibrarySection(
           settings: widget.settings,
           client: widget.aniListClient,
+          onLocalMatchesChanged: _loadLibrary,
         ),
         if (series.isEmpty)
           const Padding(
@@ -392,6 +464,8 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
               child: MiuixCard(
                 margin: EdgeInsets.zero,
                 insideMargin: const EdgeInsets.all(4),
+                onTap: () => setState(() => _selectedSeriesId = item.id),
+                pressFeedback: MiuixPressFeedbackMode.indicationOnly,
                 child: ListTile(
                   leading: _coverFiles[item.id] != null
                       ? ClipRRect(
@@ -409,11 +483,17 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  subtitle: Text(
-                    '${item.episodes.length} episode${item.episodes.length == 1 ? '' : 's'}',
+                  subtitle: Text(_seriesSubtitle(item)),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      TextButton(
+                        onPressed: () => _fixLocalMatch(item),
+                        child: const Text('Fix match'),
+                      ),
+                      const Icon(Icons.chevron_right),
+                    ],
                   ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => setState(() => _selectedSeriesId = item.id),
                 ),
               ),
             ),

@@ -76,19 +76,45 @@ class InAppMiniPlayerCard extends StatefulWidget {
   State<InAppMiniPlayerCard> createState() => _InAppMiniPlayerCardState();
 }
 
-class _InAppMiniPlayerCardState extends State<InAppMiniPlayerCard> {
+class _InAppMiniPlayerCardState extends State<InAppMiniPlayerCard>
+    with WidgetsBindingObserver {
+  static const MethodChannel _pipChannel = MethodChannel('com.yoru.app/pip');
   final PlaybackContinuityStore _continuity = const PlaybackContinuityStore();
   StreamSubscription<Duration>? _positionSubscription;
   int _lastSavedSecond = -1;
+  bool _pausedForBackground = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final YoruAudioHandler? audio = widget.controller.audioHandler;
+    final SettingsController? settings = widget.controller.settings;
     if (audio != null) {
       _positionSubscription = audio.player.stream.position.listen(
         _savePosition,
       );
+    }
+    if (settings != null) {
+      _pipChannel.invokeMethod<void>('setEnabled', <String, Object>{
+        'enabled': settings.player.systemPipEnabled,
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final YoruAudioHandler? audio = widget.controller.audioHandler;
+    final SettingsController? settings = widget.controller.settings;
+    if (audio == null || settings == null) return;
+    if (state == AppLifecycleState.paused &&
+        !settings.player.systemPipEnabled) {
+      _pausedForBackground = audio.player.state.playing;
+      if (_pausedForBackground) audio.pause();
+      _savePosition(audio.player.state.position);
+    } else if (state == AppLifecycleState.resumed && _pausedForBackground) {
+      _pausedForBackground = false;
+      audio.play();
     }
   }
 
@@ -120,6 +146,7 @@ class _InAppMiniPlayerCardState extends State<InAppMiniPlayerCard> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _positionSubscription?.cancel();
     super.dispose();
   }
@@ -182,6 +209,10 @@ class _InAppMiniPlayerCardState extends State<InAppMiniPlayerCard> {
             onPressed: () async {
               await _savePosition(audio.player.state.position);
               await audio.pause();
+              await _pipChannel.invokeMethod<void>(
+                'setEnabled',
+                <String, Object>{'enabled': false},
+              );
               widget.controller.clear();
             },
             icon: const Icon(Icons.close),
@@ -694,9 +725,11 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen>
       widget.audioHandler.pause();
     }
     _pipChannel.setMethodCallHandler(null);
-    _pipChannel.invokeMethod<void>('setEnabled', <String, Object>{
-      'enabled': false,
-    });
+    if (!InAppMiniPlayerController.instance.owns(_currentPath)) {
+      _pipChannel.invokeMethod<void>('setEnabled', <String, Object>{
+        'enabled': false,
+      });
+    }
     WidgetsBinding.instance.removeObserver(this);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();

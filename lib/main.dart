@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 
 import 'data/settings_controller.dart';
 import 'data/yoru_audio_handler.dart';
+import 'data/anilist_client.dart';
 import 'models/app_settings.dart';
 import 'models/yoru_theme_tokens.dart';
 import 'screens/app_shell.dart';
@@ -31,10 +32,16 @@ Future<void> main() async {
 }
 
 class YoruApp extends StatelessWidget {
-  const YoruApp({super.key, required this.settings, this.audioHandler});
+  const YoruApp({
+    super.key,
+    required this.settings,
+    this.audioHandler,
+    this.aniListClient,
+  });
 
   final SettingsController settings;
   final YoruAudioHandler? audioHandler;
+  final AniListClient? aniListClient;
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +70,11 @@ class YoruApp extends StatelessWidget {
                 title: 'Yoru',
                 debugShowCheckedModeBanner: false,
                 theme: YoruTheme.toMaterialTheme(colors, textStyles),
-                home: AppShell(settings: settings, audioHandler: audioHandler),
+                home: AppShell(
+                  settings: settings,
+                  audioHandler: audioHandler,
+                  aniListClient: aniListClient,
+                ),
               ),
             );
           },

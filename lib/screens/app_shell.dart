@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../data/open_source_licenses.dart';
+import '../data/anilist_client.dart';
 import '../data/settings_controller.dart';
 import '../data/yoru_audio_handler.dart';
 import '../models/app_settings.dart';
@@ -13,12 +14,19 @@ import '../widgets/miuix_top_app_bar.dart';
 import '../widgets/yoru_icons.dart';
 import 'local_player_screen.dart';
 import 'local_library_screen.dart';
+import 'anilist_screens.dart';
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, required this.settings, this.audioHandler});
+  const AppShell({
+    super.key,
+    required this.settings,
+    this.audioHandler,
+    this.aniListClient,
+  });
 
   final SettingsController settings;
   final YoruAudioHandler? audioHandler;
+  final AniListClient? aniListClient;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -68,11 +76,11 @@ class _AppShellState extends State<AppShell> {
         YoruTabId.home => LocalPlayerHome(
           settings: widget.settings,
           audioHandler: widget.audioHandler,
+          aniListClient: widget.aniListClient,
         ),
-        YoruTabId.search => const _PlaceholderScreen(
-          title: 'Search',
-          icon: Icons.search,
-          message: 'Find anime by title, genre, season, or year.',
+        YoruTabId.search => AniListSearchScreen(
+          settings: widget.settings,
+          client: widget.aniListClient,
         ),
         YoruTabId.library => LocalLibraryScreen(
           settings: widget.settings,
@@ -114,44 +122,6 @@ class _AppShellState extends State<AppShell> {
               selectedIndex: _selectedIndex,
               onSelected: _selectTab,
             ),
-    );
-  }
-}
-
-class _PlaceholderScreen extends StatelessWidget {
-  const _PlaceholderScreen({
-    required this.title,
-    required this.message,
-    required this.icon,
-  });
-
-  final String title;
-  final String message;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return MiuixScaffold(
-      title: title,
-      pinned: false,
-      bodyBuilder:
-          (BuildContext context, ScrollController controller, double topInset) {
-            final YoruColors colors = YoruTheme.colorsOf(context);
-            return ListView(
-              controller: controller,
-              padding: EdgeInsets.fromLTRB(12, topInset + 24, 12, 32),
-              children: <Widget>[
-                const SizedBox(height: 70),
-                Icon(icon, size: 46, color: colors.primary),
-                const SizedBox(height: 18),
-                Text(
-                  message,
-                  textAlign: TextAlign.center,
-                  style: YoruTheme.textStylesOf(context).body1,
-                ),
-              ],
-            );
-          },
     );
   }
 }

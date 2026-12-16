@@ -512,13 +512,49 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{
       'yoru_recent_videos_v1': <String>['/videos/episode-one.mkv'],
     });
-    final SettingsController settings = SettingsController();
+    final SettingsController settings = SettingsController(
+      initialSettings: AppSettings.defaults().copyWith(
+        layout: const LayoutSettings(
+          hiddenHomeRows: <String>[
+            'featured',
+            'trending',
+            'popular',
+            'airing_now',
+          ],
+        ),
+      ),
+    );
     await settings.load();
-    await tester.pumpWidget(YoruApp(settings: settings));
+    await tester.pumpWidget(
+      YoruApp(settings: settings, aniListClient: _offlineAniListClient()),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('Recent videos'), findsOneWidget);
     expect(find.text('episode-one.mkv'), findsOneWidget);
+  });
+
+  testWidgets('AniList search opens an anime detail page', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final SettingsController settings = SettingsController();
+    await settings.load();
+    await tester.pumpWidget(
+      YoruApp(settings: settings, aniListClient: _sampleAniListClient()),
+    );
+    await tester.tap(find.text('Search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Test Anime');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.text('Test Anime'), findsWidgets);
+
+    await tester.tap(find.text('Test Anime').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Anime details'), findsOneWidget);
+    expect(find.text('Test synopsis'), findsOneWidget);
+    expect(find.textContaining('Next episode in'), findsOneWidget);
   });
 
   testWidgets('app shell shows Yoru tabs and searchable settings', (
@@ -527,7 +563,9 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final SettingsController settings = SettingsController();
     await settings.load();
-    await tester.pumpWidget(YoruApp(settings: settings));
+    await tester.pumpWidget(
+      YoruApp(settings: settings, aniListClient: _offlineAniListClient()),
+    );
 
     expect(find.text('Yoru'), findsWidgets);
     await tester.tap(find.text('Settings'));
@@ -545,7 +583,9 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final SettingsController settings = SettingsController();
     await settings.load();
-    await tester.pumpWidget(YoruApp(settings: settings));
+    await tester.pumpWidget(
+      YoruApp(settings: settings, aniListClient: _offlineAniListClient()),
+    );
     await tester.tap(find.text('Library'));
     await tester.pumpAndSettle();
     expect(find.text('Add folder'), findsNothing);
@@ -573,7 +613,9 @@ void main() {
       ),
     );
     await settings.load();
-    await tester.pumpWidget(YoruApp(settings: settings));
+    await tester.pumpWidget(
+      YoruApp(settings: settings, aniListClient: _offlineAniListClient()),
+    );
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 500));
@@ -594,3 +636,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 }
+
+AniListClient _offlineAniListClient() => AniListClient(
+  transport: (String query, Map<String, Object?> variables) async =>
+      const GraphQlResponse(
+        200,
+        '{"data":{"Page":{"pageInfo":{"hasNextPage":false},"media":[]}}}',
+      ),
+);
+
+AniListClient _sampleAniListClient() => AniListClient(
+  transport: (String query, Map<String, Object?> variables) async {
+    if (query.contains('Media(id:')) {
+      return const GraphQlResponse(
+        200,
+        '{"data":{"Media":{"id":42,"title":{"romaji":"Test Anime","english":"Test Anime","native":"試験"},"coverImage":{"large":""},"bannerImage":"","description":"Test synopsis","averageScore":87,"genres":["Action"],"status":"RELEASING","format":"TV","season":"FALL","seasonYear":2026,"episodes":12,"duration":24,"studios":{"nodes":[{"name":"Studio"}]},"nextAiringEpisode":{"timeUntilAiring":3600,"episode":4},"streamingEpisodes":[]}}}',
+      );
+    }
+    return const GraphQlResponse(
+      200,
+      '{"data":{"Page":{"pageInfo":{"hasNextPage":false},"media":[{"id":42,"title":{"romaji":"Test Anime","english":"Test Anime","native":"試験"},"coverImage":{"large":""},"bannerImage":"","description":"Test synopsis","averageScore":87,"genres":["Action"],"status":"RELEASING","format":"TV","season":"FALL","seasonYear":2026,"episodes":12,"duration":24,"studios":{"nodes":[{"name":"Studio"}]},"nextAiringEpisode":{"timeUntilAiring":3600,"episode":4},"streamingEpisodes":[]}]}}}',
+    );
+  },
+);

@@ -19,15 +19,23 @@ import '../data/local_library_scanner.dart';
 import '../data/subtitle_renderer_config.dart';
 import '../data/settings_controller.dart';
 import '../data/yoru_audio_handler.dart';
+import '../data/anilist_client.dart';
+import 'anilist_screens.dart';
 import '../models/app_settings.dart';
 import '../models/yoru_theme_tokens.dart';
 import '../widgets/miuix_components.dart';
 import '../widgets/miuix_top_app_bar.dart';
 
 class LocalPlayerHome extends StatefulWidget {
-  const LocalPlayerHome({super.key, required this.settings, this.audioHandler});
+  const LocalPlayerHome({
+    super.key,
+    required this.settings,
+    this.audioHandler,
+    this.aniListClient,
+  });
   final SettingsController settings;
   final YoruAudioHandler? audioHandler;
+  final AniListClient? aniListClient;
 
   @override
   State<LocalPlayerHome> createState() => _LocalPlayerHomeState();
@@ -95,6 +103,11 @@ class _LocalPlayerHomeState extends State<LocalPlayerHome> {
             controller: controller,
             padding: EdgeInsets.fromLTRB(20, topInset + 24, 20, 32),
             children: <Widget>[
+              AniListHomeFeed(
+                settings: widget.settings,
+                client: widget.aniListClient,
+              ),
+              const SizedBox(height: 16),
               const SizedBox(height: 48),
               Icon(
                 Icons.play_circle_outline,

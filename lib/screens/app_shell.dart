@@ -116,7 +116,8 @@ class _AppShellState extends State<AppShell> {
               physics: const NeverScrollableScrollPhysics(),
               children: pages,
             ),
-            if (InAppMiniPlayerController.instance.isVisible)
+            if (InAppMiniPlayerController.instance.isVisible &&
+                !InAppMiniPlayerController.instance.hostedOnSubpage)
               Positioned(
                 left: 16,
                 right: 16,

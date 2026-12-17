@@ -29,10 +29,14 @@ class AniListLibrarySection extends StatefulWidget {
     required this.settings,
     this.client,
     this.onLocalMatchesChanged,
+    required this.locals,
   });
   final SettingsController settings;
   final AniListClient? client;
   final VoidCallback? onLocalMatchesChanged;
+
+  /// Content of the Locals tab.
+  final Widget locals;
 
   @override
   State<AniListLibrarySection> createState() => _AniListLibrarySectionState();
@@ -47,6 +51,7 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
   final Map<int, AniListAnime> _anime = <int, AniListAnime>{};
   bool _loading = true;
   bool _matching = false;
+  bool _showLocals = false;
 
   @override
   void initState() {
@@ -116,7 +121,8 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
               .where((AnimeLibraryRecord e) => _genresOf(e).contains(genre))
               .toList(),
         ),
-      _Album('Others', others),
+      // Saved anime without a genre would otherwise be unreachable.
+      if (others.isNotEmpty) _Album('Others', others),
     ];
   }
 
@@ -208,7 +214,21 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
       children: <Widget>[
         Row(
           children: <Widget>[
-            const Expanded(child: MiuixSmallTitle('Albums')),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    children: <Widget>[
+                      _tab('Albums', false),
+                      _tab('Locals', true),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (_showLocals)
             TextButton.icon(
               onPressed: _series.isEmpty || _matching ? null : _autoMatch,
               icon: _matching
@@ -220,7 +240,8 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
                   : const Icon(Icons.auto_awesome),
               label: const Text('Auto-match'),
             ),
-            IconButton(
+            if (!_showLocals)
+              IconButton(
               tooltip: 'Add category',
               onPressed: _createCategory,
               icon: const Icon(Icons.add),
@@ -228,6 +249,9 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
           ],
         ),
         if (_loading) const LinearProgressIndicator(),
+        if (_showLocals)
+          widget.locals
+        else
         LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
             final double width = (constraints.maxWidth - 10) / 2;
@@ -253,6 +277,37 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
           },
         ),
       ],
+    );
+  }
+
+  Widget _tab(String label, bool locals) {
+    final bool selected = _showLocals == locals;
+    final Color accent = Theme.of(context).colorScheme.primary;
+    return Semantics(
+      selected: selected,
+      child: TextButton(
+        onPressed: () => setState(() => _showLocals = locals),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                width: 2,
+                color: selected ? accent : Colors.transparent,
+              ),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: selected ? accent : Theme.of(context).hintColor,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

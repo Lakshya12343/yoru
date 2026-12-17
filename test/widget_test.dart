@@ -782,8 +782,44 @@ void main() {
     expect(find.text('Albums'), findsOneWidget);
     expect(find.text('Favourites'), findsOneWidget);
     expect(find.text('My Picks'), findsOneWidget);
-    expect(find.text('Others'), findsOneWidget);
-    expect(find.text('Auto-match'), findsOneWidget);
+    expect(find.text('Locals'), findsOneWidget);
+    expect(find.text('Others'), findsNothing);
+    expect(find.text('Auto-match'), findsNothing);
+  });
+
+  testWidgets('a local series opens from the Locals tab and returns', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await LocalLibraryStore().saveFolderScan('content://anime', <LocalEpisode>[
+      const LocalEpisode(
+        name: 'Sintel - 01.mp4',
+        sourceUri: 'content://anime/1',
+        folderUri: 'content://anime',
+        seriesTitle: 'Sintel',
+        episodeNumber: 1,
+      ),
+    ]);
+    final SettingsController settings = SettingsController();
+    await settings.load();
+    await tester.pumpWidget(
+      YoruApp(settings: settings, aniListClient: _offlineAniListClient()),
+    );
+    await tester.tap(find.text('Library'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sintel'), findsNothing);
+
+    await tester.tap(find.text('Locals'));
+    await tester.pumpAndSettle();
+    expect(find.text('Favourites'), findsNothing);
+    await tester.tap(find.text('Sintel'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 local episode'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('All series'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fix match'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
   });
 
   testWidgets('swipe deck skips left, completes right and undoes', (

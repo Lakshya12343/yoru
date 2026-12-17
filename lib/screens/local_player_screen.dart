@@ -41,6 +41,16 @@ class InAppMiniPlayerController extends ChangeNotifier {
   bool get isVisible =>
       path != null && settings != null && audioHandler != null;
   bool owns(String value) => isVisible && path == value;
+
+  /// True while a pushed page draws the mini player instead of the app shell.
+  bool get hostedOnSubpage => _hostedOnSubpage;
+  bool _hostedOnSubpage = false;
+  set hostedOnSubpage(bool value) {
+    if (_hostedOnSubpage == value) return;
+    _hostedOnSubpage = value;
+    notifyListeners();
+  }
+
   void show(
     String value,
     SettingsController appSettings,

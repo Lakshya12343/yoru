@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:android_file_picker/android_file_picker.dart';
@@ -16,7 +17,8 @@ import '../data/yoru_audio_handler.dart';
 import '../data/anilist_client.dart';
 import '../models/yoru_theme_tokens.dart';
 import '../widgets/miuix_components.dart';
-import '../widgets/miuix_motion.dart' show MiuixPressFeedbackMode;
+import '../widgets/miuix_motion.dart'
+    show MiuixCardExpandRoute, MiuixPressFeedbackMode;
 import '../widgets/miuix_top_app_bar.dart';
 import 'cover_crop_screen.dart';
 import 'local_player_screen.dart';
@@ -51,17 +53,13 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
   Map<String, File?> _bannerFiles = <String, File?>{};
   Map<String, int> _manualMatches = <String, int>{};
   List<AnimeLibraryRecord> _trackedEntries = <AnimeLibraryRecord>[];
-  String? _selectedSeriesId;
+  // The series page is a separate route, so it listens for reloads.
+  final ValueNotifier<int> _revision = ValueNotifier<int>(0);
+  String? _highlightedSeriesId;
+  Timer? _highlightTimer;
   bool _loading = true;
 
   List<LocalSeries> get _series => groupLocalEpisodes(_episodes);
-  LocalSeries? get _selectedSeries {
-    for (final LocalSeries item in _series) {
-      if (item.id == _selectedSeriesId) return item;
-    }
-    return null;
-  }
-
   AndroidOptions get _persistentFolderAccess => const FilePickerAndroidOptions(
     safOptions: AndroidSAFOptions(
       grant: AndroidSAFGrant.lifetime,
@@ -75,6 +73,13 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
   void initState() {
     super.initState();
     _loadLibrary();
+  }
+
+  @override
+  void dispose() {
+    _highlightTimer?.cancel();
+    _revision.dispose();
+    super.dispose();
   }
 
   Future<void> _loadLibrary() async {
@@ -100,11 +105,8 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
       _manualMatches = manualMatches;
       _trackedEntries = trackedEntries;
       _loading = false;
-      if (_selectedSeriesId != null &&
-          !series.any((LocalSeries item) => item.id == _selectedSeriesId)) {
-        _selectedSeriesId = null;
-      }
     });
+    _revision.value++;
   }
 
   Future<void> _fixLocalMatch(LocalSeries series) async {
@@ -413,91 +415,193 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final LocalSeries? selected = _selectedSeries;
-    return MiuixScaffold(
-      title: widget.managementOnly
-          ? 'Local library'
-          : selected?.title ?? 'Library',
-      pinned: true,
-      bodyBuilder:
-          (BuildContext context, ScrollController controller, double topInset) {
-            if (_loading) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (widget.managementOnly) {
-              return _buildLibraryManagement(controller, topInset);
-            }
-            if (selected != null) {
-              return _buildSeriesDetail(selected, controller, topInset);
-            }
-            return _buildLibraryList(controller, topInset);
-          },
+  Future<void> _openSeries(BuildContext card, String seriesId) async {
+    final NavigatorState navigator = Navigator.of(context);
+    final RenderBox box = card.findRenderObject()! as RenderBox;
+    final Rect origin =
+        box.localToGlobal(
+          Offset.zero,
+          ancestor: navigator.context.findRenderObject(),
+        ) &
+        box.size;
+    final YoruTheme theme = YoruTheme.of(context);
+    final MiuixCardExpandRoute<void> route = MiuixCardExpandRoute<void>(
+      origin: origin,
+      radius: theme.cornerRadius,
+      animationsEnabled: theme.animationsEnabled,
+      builder: (BuildContext context) => _buildSeriesPage(seriesId),
     );
+    final InAppMiniPlayerController mini = InAppMiniPlayerController.instance;
+    mini.hostedOnSubpage = true;
+    _highlightTimer?.cancel();
+    setState(() => _highlightedSeriesId = null);
+    final Future<void> popped = navigator.push<void>(route);
+    await popped;
+    if (mounted) {
+      setState(() => _highlightedSeriesId = seriesId);
+      _highlightTimer = Timer(const Duration(milliseconds: 1200), () {
+        if (mounted) setState(() => _highlightedSeriesId = null);
+      });
+    }
+    // Hand the mini player back only once the page has finished closing.
+    await route.completed;
+    mini.hostedOnSubpage = false;
   }
 
-  Widget _buildLibraryList(ScrollController controller, double topInset) {
-    final List<LocalSeries> series = _series;
-    return ListView(
-      controller: controller,
-      padding: EdgeInsets.fromLTRB(12, topInset + 12, 12, 32),
-      children: <Widget>[
-        AniListLibrarySection(
-          settings: widget.settings,
-          client: widget.aniListClient,
-          onLocalMatchesChanged: _loadLibrary,
-        ),
-        if (series.isEmpty)
-          const Padding(
-            padding: EdgeInsets.only(top: 64),
-            child: Text(
-              'No local episodes yet. Add a folder in Settings to scan your videos.',
-              textAlign: TextAlign.center,
-            ),
-          )
-        else ...<Widget>[
-          const SizedBox(height: 16),
-          for (final LocalSeries item in series)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: MiuixCard(
-                margin: EdgeInsets.zero,
-                insideMargin: const EdgeInsets.all(4),
-                onTap: () => setState(() => _selectedSeriesId = item.id),
-                pressFeedback: MiuixPressFeedbackMode.indicationOnly,
-                child: ListTile(
-                  leading: _coverFiles[item.id] != null
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.file(
-                            _coverFiles[item.id]!,
-                            width: 48,
-                            height: 68,
-                            fit: BoxFit.cover,
-                          ),
-                        )
-                      : const Icon(Icons.movie_outlined, size: 40),
-                  title: Text(
-                    item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+  Widget _buildSeriesPage(String seriesId) => AnimatedBuilder(
+    animation: Listenable.merge(<Listenable>[
+      _revision,
+      InAppMiniPlayerController.instance,
+    ]),
+    builder: (BuildContext context, _) {
+      final LocalSeries? item = _series
+          .where((LocalSeries series) => series.id == seriesId)
+          .firstOrNull;
+      final bool miniVisible = InAppMiniPlayerController.instance.isVisible;
+      return Scaffold(
+        body: SafeArea(
+          child: Stack(
+            children: <Widget>[
+              if (item != null)
+                _buildSeriesDetail(context, item, miniVisible ? 112 : 32),
+              if (miniVisible)
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: 12,
+                  child: InAppMiniPlayerCard(
+                    controller: InAppMiniPlayerController.instance,
                   ),
-                  subtitle: Text(_seriesSubtitle(item)),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      TextButton(
-                        onPressed: () => _fixLocalMatch(item),
-                        child: const Text('Fix match'),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+
+  /// The image that travels between a series card and its banner.
+  Widget _seriesHero(String seriesId, {required Widget child}) => Hero(
+    tag: 'local-series-$seriesId',
+    // Keep showing the banner while it shrinks back into the card.
+    flightShuttleBuilder: (_, _, HeroFlightDirection direction, from, to) =>
+        ((direction == HeroFlightDirection.push ? to : from).widget as Hero)
+            .child,
+    child: child,
+  );
+
+  Widget _seriesImage(File? file, double radius) => ClipRRect(
+    borderRadius: BorderRadius.circular(radius),
+    child: file == null
+        ? const ColoredBox(
+            color: Colors.black12,
+            child: Center(child: Icon(Icons.movie_outlined)),
+          )
+        : Image.file(
+            file,
+            width: double.infinity,
+            height: double.infinity,
+            fit: BoxFit.cover,
+          ),
+  );
+
+  @override
+  Widget build(BuildContext context) => MiuixScaffold(
+    title: widget.managementOnly ? 'Local library' : 'Library',
+    pinned: true,
+    bodyBuilder:
+        (BuildContext context, ScrollController controller, double topInset) {
+          if (_loading) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (widget.managementOnly) {
+            return _buildLibraryManagement(controller, topInset);
+          }
+          return _buildLibraryList(controller, topInset);
+        },
+  );
+
+  Widget _buildLibraryList(ScrollController controller, double topInset) =>
+      ListView(
+        controller: controller,
+        padding: EdgeInsets.fromLTRB(12, topInset + 12, 12, 32),
+        children: <Widget>[
+          AniListLibrarySection(
+            settings: widget.settings,
+            client: widget.aniListClient,
+            onLocalMatchesChanged: _loadLibrary,
+            locals: _buildLocals(),
+          ),
+        ],
+      );
+
+  Widget _buildLocals() {
+    final List<LocalSeries> series = _series;
+    if (series.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 64),
+        child: Center(
+          child: Text(
+            'No local episodes yet. Add a folder in Settings to scan your videos.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    return Column(
+      children: <Widget>[
+        for (final LocalSeries item in series)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Builder(
+              builder: (BuildContext card) => AnimatedContainer(
+                duration: const Duration(milliseconds: 250),
+                foregroundDecoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(
+                    YoruTheme.of(context).cornerRadius,
+                  ),
+                  border: Border.all(
+                    width: 2,
+                    color: _highlightedSeriesId == item.id
+                        ? Theme.of(context).colorScheme.primary
+                        : Colors.transparent,
+                  ),
+                ),
+                child: MiuixCard(
+                  margin: EdgeInsets.zero,
+                  insideMargin: const EdgeInsets.all(4),
+                  onTap: () => _openSeries(card, item.id),
+                  pressFeedback: MiuixPressFeedbackMode.indicationOnly,
+                  child: ListTile(
+                    leading: SizedBox(
+                      width: 48,
+                      height: 68,
+                      child: _seriesHero(
+                        item.id,
+                        child: _seriesImage(_coverFiles[item.id], 8),
                       ),
-                      const Icon(Icons.chevron_right),
-                    ],
+                    ),
+                    title: Text(
+                      item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(_seriesSubtitle(item)),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        TextButton(
+                          onPressed: () => _fixLocalMatch(item),
+                          child: const Text('Fix match'),
+                        ),
+                        const Icon(Icons.chevron_right),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-        ],
+          ),
       ],
     );
   }
@@ -560,26 +664,20 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
   );
 
   Widget _buildSeriesDetail(
+    BuildContext context,
     LocalSeries item,
-    ScrollController controller,
-    double topInset,
+    double bottomInset,
   ) => ListView(
-    controller: controller,
-    padding: EdgeInsets.fromLTRB(12, topInset + 12, 12, 32),
+    padding: EdgeInsets.fromLTRB(12, 12, 12, bottomInset),
     children: <Widget>[
       Row(
         children: <Widget>[
           IconButton(
             tooltip: 'All series',
-            onPressed: () => setState(() => _selectedSeriesId = null),
+            onPressed: () => Navigator.of(context).pop(),
             icon: const Icon(Icons.arrow_back),
           ),
-          Expanded(
-            child: Text(
-              item.title,
-              style: YoruTheme.textStylesOf(context).headline1,
-            ),
-          ),
+          const Spacer(),
           PopupMenuButton<String>(
             onSelected: (String value) {
               if (value == 'cover') _pickSingleImage(item.id, false);
@@ -596,17 +694,22 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
           ),
         ],
       ),
-      if (_bannerFiles[item.id] != null)
-        ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: Image.file(
-            _bannerFiles[item.id]!,
-            height: 160,
-            fit: BoxFit.cover,
+      SizedBox(
+        height: 180,
+        child: _seriesHero(
+          item.id,
+          child: _seriesImage(
+            _bannerFiles[item.id] ?? _coverFiles[item.id],
+            16,
           ),
         ),
-      const SizedBox(height: 8),
-      Text('${item.episodes.length} local episodes'),
+      ),
+      const SizedBox(height: 12),
+      Text(item.title, style: YoruTheme.textStylesOf(context).headline1),
+      const SizedBox(height: 4),
+      Text(
+        '${item.episodes.length} local episode${item.episodes.length == 1 ? '' : 's'}',
+      ),
       const SizedBox(height: 8),
       for (final LocalEpisode episode in item.episodes)
         MiuixCard(

@@ -298,3 +298,59 @@ class MiuixSubpageRoute<T> extends PageRouteBuilder<T> {
              },
        );
 }
+
+/// A card that grows into a full page, and shrinks back into it on return.
+/// [origin] is the card's rect in the navigator's coordinates.
+class MiuixCardExpandRoute<T> extends PageRouteBuilder<T> {
+  MiuixCardExpandRoute({
+    required Rect origin,
+    required double radius,
+    required WidgetBuilder builder,
+    bool animationsEnabled = true,
+  }) : super(
+         transitionDuration: animationsEnabled
+             ? const Duration(milliseconds: 300)
+             : Duration.zero,
+         reverseTransitionDuration: animationsEnabled
+             ? const Duration(milliseconds: 300)
+             : Duration.zero,
+         opaque: false,
+         pageBuilder: (BuildContext context, _, _) => builder(context),
+         transitionsBuilder:
+             (
+               BuildContext context,
+               Animation<double> animation,
+               Animation<double> secondaryAnimation,
+               Widget child,
+             ) => AnimatedBuilder(
+               animation: animation,
+               child: child,
+               builder: (BuildContext context, Widget? page) {
+                 final double t = Curves.easeInOut.transform(animation.value);
+                 return ClipRRect(
+                   clipper: _ExpandClipper(origin, radius, t),
+                   child: Opacity(
+                     opacity: (t * 3).clamp(0.0, 1.0),
+                     child: page,
+                   ),
+                 );
+               },
+             ),
+       );
+}
+
+class _ExpandClipper extends CustomClipper<RRect> {
+  const _ExpandClipper(this.origin, this.radius, this.t);
+  final Rect origin;
+  final double radius;
+  final double t;
+
+  @override
+  RRect getClip(Size size) => RRect.fromRectAndRadius(
+    Rect.lerp(origin, Offset.zero & size, t)!,
+    Radius.circular(radius * (1 - t)),
+  );
+
+  @override
+  bool shouldReclip(_ExpandClipper old) => old.t != t || old.origin != origin;
+}

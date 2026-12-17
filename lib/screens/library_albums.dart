@@ -208,7 +208,6 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
 
   @override
   Widget build(BuildContext context) {
-    final List<_Album> albums = _albums();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -249,34 +248,80 @@ class _AniListLibrarySectionState extends State<AniListLibrarySection> {
           ],
         ),
         if (_loading) const LinearProgressIndicator(),
-        if (_showLocals)
-          widget.locals
-        else
-        LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) {
-            final double width = (constraints.maxWidth - 10) / 2;
-            return Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: <Widget>[
-                for (final _Album album in albums)
-                  SizedBox(
-                    width: width,
-                    height: width,
-                    child: _AlbumTile(
-                      album: album,
-                      cover: album.entries.isEmpty
-                          ? ''
-                          : _anime[album.entries.first.animeId]?.coverImage ??
-                                '',
-                      onTap: () => _openAlbum(album),
-                    ),
-                  ),
-              ],
+        _tabContent(),
+      ],
+    );
+  }
+
+  /// Slides and fades between the tabs, in the direction of the tapped tab.
+  Widget _tabContent() {
+    final Duration duration = YoruTheme.of(context).animationsEnabled
+        ? const Duration(milliseconds: 300)
+        : Duration.zero;
+    final Key current = ValueKey<bool>(_showLocals);
+    return ClipRect(
+      child: AnimatedSize(
+        duration: duration,
+        curve: Curves.easeInOut,
+        alignment: Alignment.topCenter,
+        child: AnimatedSwitcher(
+          duration: duration,
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (Widget child, Animation<double> animation) {
+            // Locals lives to the right of Albums, coming and going.
+            final double side = child.key == const ValueKey<bool>(true)
+                ? 1
+                : -1;
+            return SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset(side * .25, 0),
+                end: Offset.zero,
+              ).animate(animation),
+              child: FadeTransition(opacity: animation, child: child),
             );
           },
+          layoutBuilder: (Widget? child, List<Widget> previous) => Stack(
+            alignment: Alignment.topCenter,
+            children: <Widget>[...previous, ?child],
+          ),
+          child: SizedBox(
+            key: current,
+            width: double.infinity,
+            child: _showLocals ? widget.locals : _albumGrid(),
+          ),
         ),
-      ],
+      ),
+    );
+  }
+
+  Widget _albumGrid() {
+    final List<_Album> albums = _albums();
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        // Two columns upright, more when the screen is wider.
+        final int columns = (constraints.maxWidth / 300).ceil().clamp(2, 6);
+        final double width =
+            (constraints.maxWidth - 10 * (columns - 1)) / columns - .01;
+        return Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: <Widget>[
+            for (final _Album album in albums)
+              SizedBox(
+                width: width,
+                height: width,
+                child: _AlbumTile(
+                  album: album,
+                  cover: album.entries.isEmpty
+                      ? ''
+                      : _anime[album.entries.first.animeId]?.coverImage ?? '',
+                  onTap: () => _openAlbum(album),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 

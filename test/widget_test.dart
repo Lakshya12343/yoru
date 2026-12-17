@@ -822,6 +822,27 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets('album tiles stay small in landscape', (
+    WidgetTester tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1000, 600);
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final SettingsController settings = SettingsController();
+    await settings.load();
+    await tester.pumpWidget(
+      YoruApp(settings: settings, aniListClient: _offlineAniListClient()),
+    );
+    await tester.tap(find.text('Library'));
+    await tester.pumpAndSettle();
+    // Four columns: the first two titles are less than 300 apart.
+    final double gap =
+        tester.getTopLeft(find.text('My Picks')).dx -
+        tester.getTopLeft(find.text('Favourites')).dx;
+    expect(gap, lessThan(300));
+  });
+
   testWidgets('swipe deck skips left, completes right and undoes', (
     WidgetTester tester,
   ) async {

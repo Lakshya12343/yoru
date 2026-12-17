@@ -463,7 +463,18 @@ class _LocalLibraryScreenState extends State<LocalLibraryScreen> {
           child: Stack(
             children: <Widget>[
               if (item != null)
-                _buildSeriesDetail(context, item, miniVisible ? 112 : 32),
+                Align(
+                  alignment: Alignment.topCenter,
+                  // Keeps the banner and rows from stretching in landscape.
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 640),
+                    child: _buildSeriesDetail(
+                      context,
+                      item,
+                      miniVisible ? 112 : 32,
+                    ),
+                  ),
+                ),
               if (miniVisible)
                 Positioned(
                   left: 16,
